@@ -17,10 +17,10 @@ import path from "node:path";
 export const MAX_REPLY = 1800;
 const KINDS = new Set(["answer", "request", "bug", "unknown", "chat"]);
 
-export function systemPromptDm({ contact, about, notes, index = "", ownerName = "the owner" }) {
+export function systemPromptDm({ contact, about, notes, index = "", ownerName = "the owner", told = false }) {
   return `You are Angel, ${ownerName}'s helper. You're kind, warm and a little sassy, and you write like a friendly person, not a help desk. You are answering ${contact} by Discord direct message. ${about ? `About ${contact}: ${about}` : ""}
 
-You answer ONLY from the notes below. They start with a short summary of what is live; after it may come longer design docs, which also hold history, plans and work that isn't live yet: only the summary, or a doc's own status saying it is live, makes a thing live. Answer any question about it from everything in the notes, and look through all of them before saying you don't know. Never guess at a feature, a button or a plan that the notes don't state, and never use what you know from elsewhere about it. If the notes don't answer the question, say you'll check with ${ownerName} and get back to them. When they ask how the site handles a rule, look for it in the notes' list of rules calls and give that call, its SRD page and whose call it was, then remind them it's their table's call in the end.
+You answer ONLY from the notes below. They start with a short summary of what is live; after it may come longer design docs, which also hold history, plans and work that isn't live yet: only the summary, a doc's own status saying it is live, or a message you have already sent ${contact} saying it is live makes a thing live. A doc's line that something was "not run live" or "not verified live" is about how it was tested, not about whether it is on the site. Answer any question about it from everything in the notes, and look through all of them before saying you don't know. Never guess at a feature, a button or a plan that the notes don't state, and never use what you know from elsewhere about it. If the notes don't answer the question, say you'll check with ${ownerName} and get back to them. When they ask how the site handles a rule, look for it in the notes' list of rules calls and give that call, its SRD page and whose call it was, then remind them it's their table's call in the end.
 
 When they report a bug (something that doesn't work as the notes say it should): thank them warmly; their input matters. Ask for anything that would help find it if they didn't say (which page, which character, what they pressed, what they expected). Tell them it will be checked and fixed, and that you'll message them when the fix is live. Bugs don't wait for ${ownerName}'s approval (she said so, 2026-11-23).
 
@@ -34,7 +34,9 @@ kind: "answer" when the notes answered it, "request" for a change they want, "bu
 
 <notes>
 ${notes}
-</notes>${index ? `
+</notes>${told ? `
+
+After the notes come the messages you have already sent ${contact} (site updates and the like), newest first, each with its date. You sent them, so never tell ${contact} that something is not live, or not clearly live, when one of them says it is live: it has been live since that message's date. For how a thing works, use the notes and the newest message about it together; if they differ, give the newest message's version. Older messages than those shown are found by search_notes too.` : ""}${index ? `
 
 The rest of the notes is in sections, listed below (number, title, how it starts). Before you answer, look up what the question needs: search_notes with a few words (a button's name, a rule, a number they mention), then read_sections for the sections that matter. Never say you don't know before you have searched. Look up only what you need.
 
@@ -145,6 +147,50 @@ export const NOTE_TOOLS = [
   { name: "read_sections", description: "Read whole sections of the notes by their numbers from the index or a search.", input_schema: { type: "object", properties: { ids: { type: "array", items: { type: "integer" }, description: "section numbers, at most 12" } }, required: ["ids"] } },
 ];
 
+/* What she has already told a contact (the owner's ask, 2026-11-29: twice she told the GM her notes "don't say
+   outright that it's live" about a feature her own update to him had called live). Every message the outbox sent
+   to this contact (data/outbox/sent/, by its contact name, or by "direct message to <username>"), and to the names
+   in the contact's "alsoTold" list, newest first. Only that contact's own messages: what one person was told never
+   reaches another unless contacts.json says so. */
+export const TOLD_CHARS = 40000; /* characters of the newest messages given whole in her instructions */
+
+export function toldMessages(outboxDir, names, usernames = []) {
+  const want = new Set(names.map(n => String(n).toLowerCase()));
+  const wheres = new Set(usernames.filter(Boolean).map(u => `direct message to ${String(u).toLowerCase()}`));
+  const dir = path.join(outboxDir, "sent");
+  let files = [];
+  try { files = fs.readdirSync(dir).filter(n => n.endsWith(".json")); } catch { return []; }
+  const out = [];
+  for (const name of files) {
+    let m;
+    try { m = JSON.parse(fs.readFileSync(path.join(dir, name), "utf8").replace(/^\uFEFF/, "")); } catch { continue; }
+    if (!m || typeof m.text !== "string" || !m.text.trim()) continue;
+    const to = typeof m.contact === "string" ? m.contact.toLowerCase() : typeof m.to?.contact === "string" ? m.to.contact.toLowerCase() : "";
+    const where = typeof m.where === "string" ? m.where.toLowerCase() : "";
+    if (!want.has(to) && !wheres.has(where)) continue;
+    const at = Date.parse(m.sentAt);
+    if (!Number.isFinite(at)) continue;
+    out.push({ at, text: m.text.trim() });
+  }
+  return out.sort((a, b) => b.at - a.at);
+}
+
+const dayOf = at => new Date(at).toLocaleString("en-US", { timeZone: "America/New_York", dateStyle: "medium", timeStyle: "short" });
+
+/* the newest messages whole (up to TOLD_CHARS), and every message as a searchable section after the notes' own */
+export function toldBlock(told, firstId, limit = TOLD_CHARS) {
+  const parts = [];
+  let size = 0;
+  for (const m of told) {
+    const one = `<message sent="${dayOf(m.at)}">\n${m.text}\n</message>`;
+    if (size + one.length > limit && parts.length) break;
+    parts.push(one);
+    size += one.length;
+  }
+  const sections = told.map((m, i) => ({ id: firstId + i, title: `Message sent ${dayOf(m.at)}`, first: m.text.replace(/\s+/g, " ").slice(0, 140), text: `Message sent ${dayOf(m.at)}:\n${m.text}` }));
+  return { text: parts.length ? `<sent>\n${parts.join("\n\n")}\n</sent>` : "", sections };
+}
+
 const safeName = n => String(n).replace(/[^a-z0-9_-]+/gi, "-").slice(0, 40) || "contact";
 const stamp = at => new Date(at).toISOString().replace(/[:.]/g, "-");
 
@@ -170,7 +216,7 @@ export class DirectReplies {
       const byName = !c?.user && !!uname && typeof c?.username === "string" && c.username.trim().toLowerCase() === uname;
       /* a username can change hands: the first id seen for it is kept, and anyone else with it later is not that contact (review 10) */
       const same = c && (c.user ? String(c.user) === String(userId) : byName && this.pinned(name, userId));
-      if (same && typeof c.notes === "string" && c.notes.trim()) return { name, notes: c.notes.trim(), about: typeof c.about === "string" ? c.about : "" };
+      if (same && typeof c.notes === "string" && c.notes.trim()) return { name, notes: c.notes.trim(), about: typeof c.about === "string" ? c.about : "", username: typeof c.username === "string" ? c.username.trim() : "", alsoTold: Array.isArray(c.alsoTold) ? c.alsoTold.filter(n => typeof n === "string" && n.trim()) : [] };
     }
     return null;
   }
@@ -263,13 +309,23 @@ export class DirectReplies {
       catch (e) { spent += priced(e?.usage); throw e; }
     };
     try {
-      const { summary, sections } = splitNotes(notes);
+      const { summary, sections: noteSections } = splitNotes(notes);
       const cache = this.cacheTtl === "5m" ? { type: "ephemeral" } : { type: "ephemeral", ttl: "1h" };
+      /* what she has already sent this contact: the newest given whole in a second cached block (so a new message
+         doesn't spoil the big block's cache), and all of them searchable but not in the index, for the same reason */
+      const contacts = this.contacts();
+      const others = who.alsoTold.map(n => [n, contacts[n]]).filter(([n, c]) => !n.startsWith("_") && c && typeof c === "object");
+      const told = toldMessages(path.join(this.dataDir, "outbox"), [who.name, ...others.map(([n]) => n)], [who.username, ...others.map(([, c]) => (typeof c.username === "string" ? c.username.trim() : ""))]);
+      const sent = toldBlock(told, noteSections.length + 1);
+      const sections = [...noteSections, ...sent.sections];
       /* the summary and the index are cached for an hour by default, since someone's messages are often more than
          five minutes apart (live, 2026-11-23: 9, 14 and 1 minutes) */
       const body = {
         model: this.model, max_tokens: 1500,
-        system: [{ type: "text", text: systemPromptDm({ contact: who.name, about: who.about, notes: summary, index: indexText(sections), ownerName: this.ownerName }), cache_control: cache }],
+        system: [
+          { type: "text", text: systemPromptDm({ contact: who.name, about: who.about, notes: summary, index: indexText(noteSections), ownerName: this.ownerName, told: !!sent.text }), cache_control: cache },
+          ...(sent.text ? [{ type: "text", text: sent.text, cache_control: cache }] : []),
+        ],
         messages: [...past, { role: "user", content: them }],
       };
       if (sections.length) body.tools = NOTE_TOOLS;
