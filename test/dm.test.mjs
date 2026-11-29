@@ -306,48 +306,74 @@ function sentFile(dir, name, body) {
 }
 
 test("the messages already sent to a contact reach her instructions, newest first, and only that contact's", async () => {
-  const contacts = { "table-gm": { username: "gm_name", notes: "site.md" }, player: { username: "pl_name", notes: "site.md" }, tester: { username: "me_name", notes: "site.md", alsoTold: ["table-gm"] }, _owner: "Sam" };
-  const { dir, calls, ask, d } = setup({ notes: LONG, contacts });
+  const contacts = { "table-gm": { username: "gm_name", notes: "site.md" }, player: { username: "pl_name", notes: "site.md" }, tester: { username: "me_name", notes: "site.md", alsoTold: ["TABLE-GM"] }, "id-only": { user: "222222222222222222", notes: "site.md" }, _owner: "Sam" };
+  const { dir, calls, d } = setup({ notes: LONG, contacts });
+  const ids = { gm_name: "111111111111111101", pl_name: "111111111111111102", me_name: "111111111111111103" };
   sentFile(dir, "a.json", { to: { contact: "table-gm" }, text: "OLDER-NOTE: the dice tray is live now.", sentAt: "2026-11-27T10:00:00Z", where: "direct message to gm_name", contact: "table-gm" });
-  sentFile(dir, "b.json", { to: { contact: "table-gm" }, text: "NEWER-NOTE: the rest window is live now.", sentAt: "2026-11-28T10:00:00Z", where: "direct message to gm_name", contact: "table-gm" });
-  sentFile(dir, "c.json", { to: { user: "123456789012345678" }, text: "BY-ID-NOTE", sentAt: "2026-11-26T10:00:00Z", where: "direct message to gm_name" });
+  sentFile(dir, "b.json", { to: { contact: "Table-GM" }, text: "NEWER-NOTE: the rest window is live now.", sentAt: "2026-11-28T10:00:00Z", where: "direct message to gm_name", contact: "Table-GM" });
   sentFile(dir, "p.json", { to: { contact: "player" }, text: "PLAYER-ONLY-NOTE", sentAt: "2026-11-28T11:00:00Z", where: "direct message to pl_name", contact: "player" });
-  sentFile(dir, "o.json", { to: "owner", text: "OWNER-ONLY-NOTE", sentAt: "2026-11-28T12:00:00Z", where: "direct message to owner_name" });
+  sentFile(dir, "t.json", { to: { contact: "tester" }, text: "TESTER-ONLY-NOTE", sentAt: "2026-11-28T11:30:00Z", where: "direct message to me_name", contact: "tester" });
+  /* to the owner, whose username the test contact shares: never given (review 13) */
+  sentFile(dir, "o.json", { to: "owner", text: "OWNER-ONLY-NOTE", sentAt: "2026-11-28T12:00:00Z", where: "direct message to me_name" });
+  /* by user id to someone who once had the GM's username: not the GM's (review 13) */
+  sentFile(dir, "u.json", { to: { user: "333333333333333333" }, text: "OLD-NAME-NOTE", sentAt: "2026-11-28T13:00:00Z", where: "direct message to gm_name" });
+  sentFile(dir, "i.json", { to: { user: "222222222222222222" }, text: "BY-ID-NOTE", sentAt: "2026-11-26T10:00:00Z", where: "direct message to someone" });
   fs.writeFileSync(path.join(dir, "outbox", "sent", "bad.json"), "{not json");
-  const as = (username, text) => d.onDirect({ userId: "11111111111111111" + username.length, username, text, reply: async () => {} });
+  const as = (who, text) => d.onDirect({ userId: ids[who] ?? who, username: who, text, reply: async () => {} });
+  const all = n => calls[n].system.map(b => b.text).join("\n");
   await as("gm_name", "Is the dice tray live?");
   const sys = calls[0].system;
   assert.equal(sys.length, 2);
-  assert.match(sys[0].text, /messages you have already sent table-gm/);
-  assert.match(sys[0].text, /never tell table-gm that something is not live/);
+  assert.match(sys[0].text, /Never tell table-gm that something is not live/);
   assert.match(sys[0].text, /"not run live" or "not verified live" is about how it was tested/);
   assert.ok(sys[1].cache_control, "the sent messages are their own cached block");
   const t = sys[1].text;
-  assert.ok(t.indexOf("NEWER-NOTE") < t.indexOf("OLDER-NOTE") && t.indexOf("OLDER-NOTE") < t.indexOf("BY-ID-NOTE"), "newest first, a message by id found by its username");
-  assert.match(t, /sent="Nov 28, 2026, 5:00 AM"/);
-  for (const not of ["PLAYER-ONLY-NOTE", "OWNER-ONLY-NOTE"]) assert.ok(!sys.some(b => b.text.includes(not)), not);
-  assert.ok(!sys[0].text.includes("NEWER-NOTE"), "the notes block stays the same when a message is sent");
+  assert.ok(t.indexOf("NEWER-NOTE") < t.indexOf("OLDER-NOTE"), "newest first, a contact name in any capitals");
+  assert.match(t, /sent="Nov 28, 2026, 5:00 AM" to="table-gm"/);
+  for (const not of ["PLAYER-ONLY-NOTE", "OWNER-ONLY-NOTE", "TESTER-ONLY-NOTE", "OLD-NAME-NOTE", "BY-ID-NOTE"]) assert.ok(!all(0).includes(not), not);
   /* the player sees only theirs */
   await as("pl_name", "anything new?");
-  const ps = calls[1].system.map(b => b.text).join("\n");
-  assert.match(ps, /PLAYER-ONLY-NOTE/);
-  assert.ok(!/OLDER-NOTE|NEWER-NOTE|BY-ID-NOTE|OWNER-ONLY-NOTE/.test(ps));
-  /* alsoTold: the owner's test contact sees the GM's too */
+  assert.match(all(1), /PLAYER-ONLY-NOTE/);
+  assert.ok(!/OLDER-NOTE|NEWER-NOTE|OWNER-ONLY-NOTE|TESTER-ONLY-NOTE/.test(all(1)));
+  /* alsoTold (any capitals): the owner's test contact sees the GM's too, marked as the GM's, never the owner's own */
   await as("me_name", "test");
-  assert.match(calls[2].system[1].text, /NEWER-NOTE/);
+  assert.match(all(2), /TESTER-ONLY-NOTE/);
+  assert.match(all(2), /to="table-gm">\nNEWER-NOTE/);
+  assert.ok(!all(2).includes("OWNER-ONLY-NOTE"));
+  /* a contact named by user id gets what was sent to that id */
+  await as("222222222222222222", "hi");
+  assert.match(all(3), /BY-ID-NOTE/);
+  assert.ok(!/OLDER-NOTE|PLAYER-ONLY-NOTE/.test(all(3)));
 });
 
-test("with nothing sent she has one block as before; every sent message is searchable, the newest whole up to the limit", async () => {
+test("a new sent message changes only her second block; the notes block and the tools stay as they were", async () => {
+  const { dir, calls, ask } = setup({ notes: LONG });
+  sentFile(dir, "a.json", { to: { contact: "table-gm" }, text: "FIRST", sentAt: "2026-11-27T10:00:00Z", contact: "table-gm" });
+  await ask("one");
+  sentFile(dir, "b.json", { to: { contact: "table-gm" }, text: "SECOND", sentAt: "2026-11-28T10:00:00Z", contact: "table-gm" });
+  await ask("two");
+  assert.equal(calls[0].system[0].text, calls[1].system[0].text);
+  assert.deepEqual(calls[0].tools, calls[1].tools);
+  assert.notEqual(calls[0].system[1].text, calls[1].system[1].text);
+  assert.match(calls[1].system[1].text, /SECOND[\s\S]*FIRST/);
+});
+
+test("with nothing sent she has one block; every sent message is searchable, the newest whole up to the limit; at most four in a search", async () => {
   const { calls, ask } = setup({ notes: LONG });
   await ask("hi");
   assert.equal(calls[0].system.length, 1);
-  assert.ok(!/the messages you have already sent/.test(calls[0].system[0].text));
-  const told = [3, 2, 1].map(i => ({ at: Date.UTC(2026, 10, 20 + i), text: `NOTE-${i} ` + "y".repeat(500) }));
+  const told = [3, 2, 1].map(i => ({ at: Date.UTC(2026, 10, 20 + i), to: "table-gm", text: `NOTE-${i} ` + "y".repeat(500) }));
   const b = toldBlock(told, 5, 1200);
   assert.match(b.text, /NOTE-3/);
   assert.match(b.text, /NOTE-2/);
   assert.ok(!b.text.includes("NOTE-1"), "past the limit, left to the search");
   assert.deepEqual(b.sections.map(s => s.id), [5, 6, 7]);
-  assert.match(searchNotes(b.sections, "note-1"), /^\[7\] Message sent Nov 20, 2026, 7:00 PM/);
-  assert.deepEqual(toldMessages("/no/such/dir", ["x"]), []);
+  assert.match(searchNotes(b.sections, "note-1"), /^\[7\] Message sent Nov 20, 2026, 7:00 PM to table-gm/);
+  assert.match(readSections(b.sections, [6]), /NOTE-2/);
+  const many = toldBlock(Array.from({ length: 9 }, (_, i) => ({ at: Date.UTC(2026, 10, 1 + i), text: "rests are live now" })), 5).sections;
+  const { sections } = splitNotes(LONG);
+  const hit = searchNotes([...sections, ...many], "rests");
+  assert.equal((hit.match(/Message sent/g) ?? []).length, 4);
+  assert.match(hit, /Feature doc: table > Rests/);
+  assert.deepEqual(toldMessages("/no/such/dir", [{ name: "x" }]), []);
 });
