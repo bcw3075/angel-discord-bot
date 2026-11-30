@@ -335,6 +335,61 @@ test("short or quiet sounds are skipped before anything is paid for", async () =
   assert.equal(s.status().skipped, 2);
 });
 
+test("at the end the log says, for each speaker, how many pieces were kept and why the rest were skipped", async () => {
+  const { s, voice } = setup({ heard: ["hello there", "and again"] });
+  const lines = [];
+  s.log = { ...s.log, info: l => lines.push(l) };
+  await s.start();
+  const now = Date.now();
+  voice.emit("speech", { userId: "p1", packets: tonePackets(1), startedAt: now });
+  voice.emit("speech", { userId: "p1", packets: tonePackets(0.2), startedAt: now + 2000 });
+  voice.emit("speech", { userId: "gm", packets: tonePackets(1, { amp: 0 }), startedAt: now + 4000 });
+  voice.emit("speech", { userId: "gm", packets: tonePackets(1), startedAt: now + 6000 });
+  await settle();
+  s.end();
+  const report = lines.find(l => l.startsWith("pieces by speaker: "));
+  assert.ok(report, "the line is written");
+  assert.match(report, /Mira: 1 kept, 1 short, 0 quiet, 0 s skipped/);
+  assert.match(report, /Dana: 1 kept, 0 short, 1 quiet, 1 s skipped/);
+});
+
+test("where she only listens, the pieces are counted by speaker too", async () => {
+  const { s, voice } = setup({ heard: ["hello there"] });
+  s.listenOnly = true;
+  await s.start();
+  voice.emit("speech", { userId: "gm", packets: tonePackets(1), startedAt: Date.now() });
+  voice.emit("speech", { userId: "gm", packets: tonePackets(0.2), startedAt: Date.now() + 2000 });
+  await settle();
+  assert.equal(s.piecesReport(), "Dana: 1 kept, 1 short, 0 quiet, 0 s skipped");
+  const lines = [];
+  s.log = { ...s.log, info: l => lines.push(l) };
+  s.end();
+  assert.deepEqual(lines.filter(l => l.startsWith("pieces by speaker")), ["pieces by speaker: Dana: 1 kept, 1 short, 0 quiet, 0 s skipped"]);
+  s.end();
+  assert.equal(lines.filter(l => l.startsWith("pieces by speaker")).length, 1, "written once");
+});
+
+test("the pieces line lists the most heard first, tells unknown members apart, and survives a failing name lookup", () => {
+  const { s } = setup();
+  s.tallyPiece("p1", { wav: Buffer.from("x") });
+  s.tallyPiece("gm", { wav: Buffer.from("x") });
+  s.tallyPiece("gm", { wav: null, reason: "short", durationMs: 200 });
+  assert.match(s.piecesReport(), /^Dana: .*; Mira: /);
+  s.speakerOf = () => ({ name: "Someone", role: "player" });
+  assert.match(s.piecesReport(), /^Someone \(gm\): .*; Someone \(p1\): /);
+  s.speakerOf = () => { throw new Error("gone"); };
+  assert.match(s.piecesReport(), /^gm: /);
+  assert.ok(s.end().minutes >= 0);
+});
+
+test("a quiet piece just under the cut-off is counted as close to it", () => {
+  const { s } = setup();
+  s.tallyPiece("p1", { wav: null, reason: "quiet", levelDb: -53, durationMs: 800 });
+  s.tallyPiece("p1", { wav: null, reason: "quiet", levelDb: -80, durationMs: 800 });
+  s.tallyPiece("p1", { wav: null, reason: "broken", durationMs: 400 });
+  assert.equal(s.piecesReport(), "Mira: 0 kept, 0 short, 2 quiet (1 close to the cut-off), 1 broken, 2 s skipped");
+});
+
 test("at the spending cap she stops, says so once, and pays for nothing more", async () => {
   const { s, voice, posted, gates } = setup({ heard: ["Angel, one?", "Angel, two?"], cfg: { maxSessionDollars: 0.00001 } });
   await s.start();
