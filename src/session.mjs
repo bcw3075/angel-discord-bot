@@ -44,6 +44,9 @@ export class Session {
     this.names = new Set(); /* who has spoken this session, for the transcriber */
     this.ownRecent = []; /* her quick reactions and "I'm ready" lines as they are spoken, for the echo test (review 20) */
     this.counts = { pieces: 0, skipped: 0, questions: 0, gateChecks: 0, merged: 0, held: 0, letGo: 0 };
+    /* each speaker's pieces, kept and skipped by reason, for the line written to the log at the end (Rhea, 2026-11-30,
+       after session 0 skipped more pieces than it kept and nothing said whose or why) */
+    this.piecesBy = new Map();
     /* each speaker's reply not yet begun, so a line they add can be answered with it (see `ask`) */
     this.open = new Map();
     this.capped = false;
@@ -216,6 +219,32 @@ export class Session {
     return { wav: null, durationMs: piece.durationMs, reason: "broken" };
   }
 
+  /* A piece counted for its speaker: kept, or skipped as short, quiet or broken. A quiet piece within 6 dB of the
+     cut-off is counted as "close": many of those means real words from a quiet mic may be lost. */
+  tallyPiece(userId, piece) {
+    let t = this.piecesBy.get(userId);
+    if (!t) this.piecesBy.set(userId, t = { kept: 0, short: 0, quiet: 0, close: 0, broken: 0, skippedMs: 0 });
+    if (piece.wav) { t.kept++; return; }
+    const why = piece.reason === "short" || piece.reason === "quiet" ? piece.reason : "broken";
+    t[why]++;
+    t.skippedMs += piece.durationMs ?? 0;
+    if (why === "quiet" && Number.isFinite(piece.levelDb) && piece.levelDb >= (this.cfg.minLevelDb ?? -50) - 6) t.close++;
+  }
+
+  /* one line for the log: each speaker heard, most pieces first */
+  piecesReport() {
+    const rows = [...this.piecesBy.entries()].sort((a, b) => (b[1].kept + b[1].short + b[1].quiet + b[1].broken) - (a[1].kept + a[1].short + a[1].quiet + a[1].broken));
+    if (!rows.length) return "";
+    return rows.map(([uid, t]) => {
+      let name = uid;
+      try { name = this.speakerOf(uid)?.name ?? uid; } catch { /* left as the id */ }
+      if (name === "Someone") name = `Someone (${uid})`; /* the stand-in for an unknown member: told apart by id */
+      const parts = [`${t.kept} kept`, `${t.short} short`, `${t.quiet} quiet${t.close ? ` (${t.close} close to the cut-off)` : ""}`];
+      if (t.broken) parts.push(`${t.broken} broken`);
+      return `${name}: ${parts.join(", ")}, ${Math.round(t.skippedMs / 1000)} s skipped`;
+    }).join("; ");
+  }
+
   /* the transcriber, with the hearing watch told how it went */
   async transcribe(wav, opts) {
     let heard;
@@ -322,6 +351,7 @@ export class Session {
     if (this.ended || this.overCap()) return;
     if (this.listenOnly) return this.hearOnly({ userId, packets, startedAt });
     const piece = this.toWav(userId, packets);
+    this.tallyPiece(userId, piece);
     if (!piece.wav) {
       this.counts.skipped++;
       /* the end of their speech, too short to hear: a long question held for its rest has had all of it */
@@ -364,6 +394,7 @@ export class Session {
      Lines are put in the order they were said by the transcript itself. */
   async hearOnly({ userId, packets, startedAt }) {
     const piece = this.toWav(userId, packets);
+    this.tallyPiece(userId, piece);
     if (!piece.wav) { this.counts.skipped++; return; }
     this.counts.pieces++;
     const speaking = this.speakerOf(userId)?.name;
@@ -1323,6 +1354,8 @@ export class Session {
     for (const d of this.decoders.values()) { try { d.delete(); } catch { /* freed */ } }
     this.decoders.clear();
     this.transcript.close();
+    const report = this.piecesReport();
+    if (report) this.log?.info?.(`pieces by speaker: ${report}`);
     return this.status();
   }
 }
