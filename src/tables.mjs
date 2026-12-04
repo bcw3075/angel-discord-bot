@@ -71,7 +71,7 @@ export function readTable(dir, problems = []) {
     else if (!isGameId(gameId)) bad(`needs "game", the site's id for the game (like 1b2c3d4e-...), not ${JSON.stringify(s.game ?? null)}`);
     else if (!/^https:\/\/[^\s/]+(?:\/[^\s]*)?$/i.test(url)) bad(`needs "url", the site's https address, not ${JSON.stringify(s.url ?? null)}`);
     else if (!apikey) bad(`needs "apikey", the site's public key`);
-    else site = { game: gameId.toLowerCase(), url, apikey, keyFile: s.keyFile ? String(s.keyFile).trim() : path.join(ROOT, "secrets", SITE_KEY_FILE) };
+    else site = { game: gameId.toLowerCase(), url, apikey, keyFile: s.keyFile ? path.resolve(ROOT, String(s.keyFile).trim()) : path.join(ROOT, "secrets", SITE_KEY_FILE) };
   }
   return {
     name, dir, server, channels, game, answers, keptBy, costs, site,

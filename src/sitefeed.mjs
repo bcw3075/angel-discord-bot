@@ -21,12 +21,16 @@ const CALL_TIMEOUT_MS = 10000;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export const isGameId = v => UUID.test(String(v ?? "").trim());
 
-/* The key from its own file (one line, kept out of config.json and the repo). Missing, empty or too short: null. */
+/* The key from its own file (one line, kept out of config.json and the repo): { key } or { why } (never the key in it). */
 export function readSiteKey(file, readFile = fs.readFileSync) {
-  try {
-    const key = String(readFile(file, "utf8")).replace(/^﻿/, "").trim();
-    return key.length >= 32 && /^[A-Za-z0-9_-]+$/.test(key) ? key : null;
-  } catch { return null; }
+  let text;
+  try { text = String(readFile(file, "utf8")); }
+  catch (e) { return { why: e?.code === "ENOENT" ? "is missing" : `can't be read (${e?.code ?? "error"})` }; }
+  const key = text.replace(/^\uFEFF/, "").trim();
+  if (!key) return { why: "is empty" };
+  if (key.length < 32) return { why: "holds a key that is too short" };
+  if (!/^[A-Za-z0-9_-]+$/.test(key)) return { why: "holds more than one line, or characters a key can't have" };
+  return { key };
 }
 
 /* Split lines into calls of at most `max` characters, whole lines kept together; a single longer line is cut. */
@@ -68,6 +72,26 @@ export class SiteFeed {
     this.timer = null;
     this.failures = 0;
     this.counts = { calls: 0, lines: 0, changed: 0 };
+    this.before = null;
+  }
+
+  /* an earlier session's clear for the same game: nothing is sent until it is done (review 15) */
+  waitFor(promise) {
+    this.before = Promise.resolve(promise).catch(() => {}).then(() => { this.before = null; });
+  }
+
+  /* a session that never started: nothing sent, nothing cleared */
+  drop() {
+    this.stopped = true;
+    this.ended = true;
+    this.waiting = [];
+    if (this.timer) { this.clearTimer(this.timer); this.timer = null; }
+  }
+
+  trim() {
+    let size = this.waiting.reduce((n, t) => n + t.length + 1, 0), dropped = 0;
+    while (size > MAX_WAITING_CHARS && this.waiting.length > 1) { size -= this.waiting.shift().length + 1; dropped++; }
+    if (dropped && !this.droppedTold) { this.droppedTold = true; this.log?.warn?.("live names: the site has been out of reach a while, so the oldest lines waiting for it are dropped"); }
   }
 
   start() {
@@ -89,8 +113,7 @@ export class SiteFeed {
     const text = String(line.text ?? "").trim();
     if (!text) return;
     this.waiting.push(text);
-    let size = this.waiting.reduce((n, t) => n + t.length + 1, 0);
-    while (size > MAX_WAITING_CHARS && this.waiting.length > 1) size -= this.waiting.shift().length + 1;
+    this.trim();
   }
 
   async call(name, body) {
@@ -113,8 +136,9 @@ export class SiteFeed {
   /* one round: send what is waiting, unless the site said "off" less than `everyOff` ago */
   async tick() {
     if (this.sending) return this.sending;
-    if (this.stopped || !this.waiting.length) return;
-    if (!this.on && this.now() - this.lastSent < this.everyOff) return;
+    if (this.stopped || !this.waiting.length || this.before) return;
+    /* off for the game, or failing again and again (a wrong address): every 30 s */
+    if ((!this.on || this.failures >= 5) && this.now() - this.lastSent < this.everyOff) return;
     this.sending = this.sendWaiting().finally(() => { this.sending = null; });
     return this.sending;
   }
@@ -135,10 +159,12 @@ export class SiteFeed {
         if (on !== this.on) this.log?.info?.(on ? "live names: on for this game again" : "live names: the GM has them off for this game; sending every 30 s until they're on");
         this.on = on;
         this.counts.calls++;
+        this.counts.lines += parts[n].split("\n").length;
         this.counts.changed += Number(r.data?.changed) || 0;
         continue;
       }
-      if (r.status === 400 || r.status === 401 || r.status === 403) {
+      /* a wrong key or game (400, 401, 403) or a site without the call (404) */
+      if (r.status === 400 || r.status === 401 || r.status === 403 || r.status === 404) {
         const why = typeof r.data?.message === "string" ? r.data.message.slice(0, 200) : `HTTP ${r.status}`;
         this.log?.warn?.(`live names: the site refused them (${why}), so none are sent for the rest of this session`);
         this.stopped = true;
@@ -151,9 +177,9 @@ export class SiteFeed {
       if (this.failures === 1 || this.failures % 20 === 0) this.log?.warn?.(`live names: couldn't reach the site (${r.error ? r.error.message : `HTTP ${r.status}`}); trying again in a few seconds`);
       const rest = parts.slice(n).join("\n").split("\n");
       this.waiting = [...rest, ...this.waiting];
+      this.trim();
       return;
     }
-    this.counts.lines += lines.length;
   }
 
   /* The session ended: what is still waiting is sent once more, then the site is told to clear its names. Never
@@ -164,6 +190,7 @@ export class SiteFeed {
     if (this.timer) { this.clearTimer(this.timer); this.timer = null; }
     if (this.stopped) return;
     try { await this.sending; } catch { /* logged */ }
+    try { await this.before; } catch { /* nothing */ }
     if (!this.stopped && this.waiting.length) { try { await this.sendWaiting(); } catch { /* logged */ } }
     this.waiting = [];
     if (this.stopped) return;
@@ -179,8 +206,8 @@ export class SiteFeed {
 export function feedFor(table, { keyFile, fetchImpl, log, readFile } = {}) {
   const site = table?.site;
   if (!site) return null;
-  const key = readSiteKey(site.keyFile || keyFile, readFile);
-  if (!key) { log?.warn?.(`table ${table.name}: live names are set up, but the site key file is missing or empty, so none are sent`); return null; }
+  const { key, why } = readSiteKey(site.keyFile || keyFile, readFile);
+  if (!key) { log?.warn?.(`table ${table.name}: live names are set up, but the site key file ${why}, so none are sent`); return null; }
   addSecret(key);
   return new SiteFeed({ url: site.url, apikey: site.apikey, key, game: site.game, fetchImpl, log });
 }

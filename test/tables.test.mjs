@@ -595,8 +595,10 @@ test("(tb-24) a table's site block: read when whole; a wrong game id, address or
   assert.equal(ok.site.url, "https://site.invalid");
   assert.match(ok.site.keyFile, /secrets[\\/]angel-site-key\.txt$/);
   assert.match(describeTable(ok), /names sent live to its site/);
-  const own = readTable(makeTable(root, "own", { server: "111", site: { game: SITE_GAME, url: "https://site.invalid", apikey: "pub", keyFile: "D:\\keys\\k.txt" } }));
-  assert.equal(own.site.keyFile, "D:\\keys\\k.txt");
+  const own = readTable(makeTable(root, "own", { server: "111", site: { game: SITE_GAME, url: "https://site.invalid", apikey: "pub", keyFile: path.join(root, "k.txt") } }));
+  assert.equal(own.site.keyFile, path.join(root, "k.txt"));
+  const rel = readTable(makeTable(root, "rel", { server: "111", site: { game: SITE_GAME, url: "https://site.invalid", apikey: "pub", keyFile: "keys/k.txt" } }));
+  assert.ok(path.isAbsolute(rel.site.keyFile) && rel.site.keyFile.endsWith(path.join("keys", "k.txt")), "a relative key file is beside the code, not wherever she was started from");
   for (const [name, site, why] of [
     ["b", { game: "Moonhollow", url: "https://site.invalid", apikey: "pub" }, /needs "game"/],
     ["c", { game: SITE_GAME, url: "http://site.invalid", apikey: "pub" }, /needs "url"/],
@@ -617,7 +619,7 @@ test("(tb-25) at a site table the table's lines go to the site every few seconds
   makeTable(root, "main", { server: "111", game: "pf2e", answers: true });
   const calls = [];
   const fetchImpl = async (url, o) => { calls.push({ name: url.split("/").at(-1), body: JSON.parse(o.body) }); return { status: 200, ok: true, json: async () => ({ on: true, changed: 1 }) }; };
-  const w = world(), { bot } = makeBot(root, { fetchImpl, readFile: f => (f === "keyfile" ? SITE_KEY : "") });
+  const w = world(), { bot } = makeBot(root, { fetchImpl, readFile: f => (path.basename(f) === "keyfile" ? SITE_KEY : "") });
   await bot.onInteraction(interaction(w, "join", w.listen));
   const live = bot.sessions.get("111");
   assert.ok(live.feed, "the feed is made for this table");
@@ -649,4 +651,35 @@ test("(tb-26) a site table whose key file is missing still joins and transcribes
   assert.ok(live.session);
   await bot.end("111", "test");
   assert.equal(calls.length, 0);
+});
+
+test("(tb-27) review 15: a quick rejoin waits for the last session's clear before sending; shutting down waits for the clear", async () => {
+  const root = tmp();
+  makeTable(root, "dh", { server: "111", game: "Another Game", answers: false, site: { game: SITE_GAME, url: "https://site.invalid", apikey: "pub", keyFile: "keyfile" } });
+  const calls = [];
+  let release;
+  const slowEnd = new Promise(r => { release = r; });
+  const fetchImpl = async (url, o) => {
+    const name = url.split("/").at(-1);
+    calls.push(name);
+    const ends = calls.filter(c => c === name).length;
+    if (name === "journal_heard_end" && ends === 1) await slowEnd;
+    if (name === "journal_heard_end" && ends === 2) { await sleep(50); calls.push("cleared"); }
+    return { status: 200, ok: true, json: async () => ({ on: true }) };
+  };
+  const w = world(), { bot } = makeBot(root, { fetchImpl, readFile: () => SITE_KEY });
+  await bot.onInteraction(interaction(w, "join", w.listen));
+  await bot.end("111", "test");
+  await bot.onInteraction(interaction(w, "join", w.listen));
+  const live = bot.sessions.get("111");
+  live.session.transcript.add({ speaker: "Sam", text: "the new session's names" });
+  await live.feed.tick();
+  assert.ok(!calls.includes("journal_heard"), "nothing sent before the old clear is done");
+  release();
+  for (let n = 0; n < 20 && bot.feedEnds.size; n++) await sleep(5);
+  await live.feed.tick();
+  assert.equal(calls.at(-1), "journal_heard");
+  const stopping = bot.stop();
+  await stopping;
+  assert.equal(calls.at(-1), "cleared", "the clear finished before stop() returned");
 });

@@ -138,9 +138,10 @@ test("(lm-8) the timer runs a round every 3 s and stops at the end", async () =>
   await f.sending;
   await new Promise(r => setImmediate(r));
   assert.equal(s.calls.length, 1);
-  assert.ok(t.list.some(x => x.at === 3000 + 0 || x.fn === h.fn), "the next round is set");
+  assert.equal(t.list.length, 1, "the next round is set");
   await f.end();
-  assert.ok(!t.list.some(x => x.fn === h.fn), "no round after the end");
+  assert.equal(t.list.filter(x => x.at === 3000).length, 0, "no round after the end");
+  assert.equal(t.list.length, 0);
 });
 
 test("(lm-9) the transcript tells the feed of each line; a listener that throws never stops a line", () => {
@@ -154,16 +155,82 @@ test("(lm-9) the transcript tells the feed of each line; a listener that throws 
 });
 
 test("(lm-10) the key file: read and trimmed, too short or missing is none; the key is blanked from the log", () => {
-  assert.equal(readSiteKey("k", () => `﻿${KEY}\r\n`), KEY);
-  assert.equal(readSiteKey("k", () => "short"), null);
-  assert.equal(readSiteKey("k", () => { throw new Error("ENOENT"); }), null);
+  assert.equal(readSiteKey("k", () => `\uFEFF${KEY}\r\n`).key, KEY);
+  assert.match(readSiteKey("k", () => "short").why, /too short/);
+  assert.match(readSiteKey("k", () => `${KEY}+/=`).why, /characters/);
+  assert.match(readSiteKey("k", () => { throw Object.assign(new Error("nope"), { code: "ENOENT" }); }).why, /is missing/);
+  assert.equal(readSiteKey("k", () => "short").key, undefined);
   assert.equal(isGameId(GAME), true);
   assert.equal(isGameId("Moonhollow"), false);
   const log = logger();
   assert.equal(feedFor({ name: "t", site: { game: GAME, url: "https://x.invalid", apikey: "p", keyFile: "k" } }, { log, readFile: () => "" }), null);
-  assert.match(log.lines[0][1], /key file is missing/);
+  assert.match(log.lines[0][1], /key file is empty/);
   const f = feedFor({ name: "t", site: { game: GAME, url: "https://x.invalid", apikey: "p", keyFile: "k" } }, { log, readFile: () => KEY });
   assert.ok(f instanceof SiteFeed);
   assert.equal(redact(`a ${KEY} b`), "a [hidden] b");
   assert.equal(feedFor({ name: "t" }, { log }), null, "no site block, no feed");
+});
+
+test("(lm-12) review 15: the end while a send is under way waits for it, sends nothing twice and then clears", async () => {
+  let release;
+  const gate = new Promise(r => { release = r; });
+  const s = site(async n => { if (n === 1) await gate; return { status: 200, body: { on: true } }; }), f = make(s);
+  f.push({ text: "one", kind: "voice" });
+  const first = f.tick();
+  f.push({ text: "two", kind: "voice" });
+  const ending = f.end();
+  release();
+  await first; await ending;
+  assert.deepEqual(s.calls.map(c => [c.url.split("/").at(-1), c.body.in_text]), [["journal_heard", "one"], ["journal_heard", "two"], ["journal_heard_end", undefined]]);
+});
+
+test("(lm-13) review 15: part 2 failing after part 1 went: only part 2 and later are sent again; a refusal during the end sends no clear", async () => {
+  let n = 0;
+  const s = site(() => (++n === 2 ? new Error("reset") : { status: 200, body: { on: true } })), f = make(s, { log: logger() });
+  const lines = Array.from({ length: 20 }, (_, i) => `${i} ${"z".repeat(398)}`);
+  for (const l of lines) f.push({ text: l, kind: "voice" });
+  await f.tick();
+  await f.tick();
+  const sent = s.calls.filter(c => c.body.in_text).map(c => c.body.in_text);
+  assert.deepEqual(sent.filter((_, i) => i !== 1).join("\n").split("\n"), lines, "every line once, in order");
+  assert.equal(f.counts.lines, 20);
+  const r = site(() => ({ status: 403, body: {} })), g = make(r, { log: logger() });
+  g.push({ text: "x", kind: "voice" });
+  await g.end();
+  assert.deepEqual(r.calls.map(c => c.url.split("/").at(-1)), ["journal_heard"]);
+});
+
+test("(lm-14) review 15: a 404 (a wrong address) is a refusal; five failures in a row slow it to every 30 s; the waiting cap holds after a failure", async () => {
+  const s = site(() => ({ status: 404, body: {} })), f = make(s, { log: logger() });
+  f.push({ text: "x", kind: "voice" }); await f.tick();
+  assert.equal(f.stopped, true);
+  const clock = { t: 0 };
+  const d = site(() => new Error("down")), g = make(d, { log: logger(), now: () => clock.t });
+  g.push({ text: "x".repeat(30000), kind: "voice" });
+  for (let i = 0; i < 5; i++) { clock.t += 3000; await g.tick(); }
+  assert.equal(d.calls.length, 5, "one try a round while it fails");
+  const before = d.calls.length;
+  clock.t += 3000; await g.tick();
+  assert.equal(d.calls.length, before, "slowed");
+  clock.t += 30000; await g.tick();
+  assert.ok(d.calls.length > before);
+  g.push({ text: "y".repeat(30000), kind: "voice" });
+  assert.ok(g.waiting.reduce((a, t) => a + t.length + 1, 0) <= 40000);
+});
+
+test("(lm-15) review 15: a feed told to wait for an earlier clear sends nothing until it is done; drop() sends nothing at all", async () => {
+  let release;
+  const s = site(), f = make(s);
+  f.waitFor(new Promise(r => { release = r; }));
+  f.push({ text: "new session", kind: "voice" });
+  await f.tick();
+  assert.equal(s.calls.length, 0);
+  release(); await new Promise(r => setImmediate(r));
+  await f.tick();
+  assert.equal(s.calls.length, 1);
+  const d = site(), g = make(d);
+  g.push({ text: "x", kind: "voice" });
+  g.drop();
+  await g.end();
+  assert.equal(d.calls.length, 0);
 });

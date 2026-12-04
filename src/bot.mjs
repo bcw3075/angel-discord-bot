@@ -39,6 +39,9 @@ export class AngelBot {
     /* the live names sent to a table's site (0.2.1): its calls and the key file's read, passed in for the tests */
     this.fetchImpl = fetchImpl;
     this.readFile = readFile;
+    /* each game's live names still being cleared from an earlier session: a new session for that game waits for it, so
+       the old clear can't wipe the new names, and shutting down waits a little for them (review 15) */
+    this.feedEnds = new Map();
     Object.assign(this, { cfg, log, services, dataDir, speakersFile, tablesDir, VoiceLinkClass });
     this.warnedTables = new Set();
     this.sessions = new Map(); /* guildId → { session, voiceChannelId, textChannel, emptyTimer } */
@@ -489,6 +492,7 @@ export class AngelBot {
         const showCosts = await this.costsPublic(channel.guild, table);
         /* names said here sent live to the table's site (0.2.1), when its table.json has a site block and the key is there */
         feed = table.site ? feedFor(table, { fetchImpl: this.fetchImpl, log, readFile: this.readFile }) : null;
+        if (feed && this.feedEnds.has(feed.game)) feed.waitFor(this.feedEnds.get(feed.game));
         const session = new Session({
           cfg, voice, post, log, showCosts,
           stt: terms ? (wav, o = {}) => this.services.stt(wav, { ...o, terms }) : this.services.stt,
@@ -552,7 +556,8 @@ export class AngelBot {
       } catch (e) {
         /* its timer and decoders go with it (it leaves the voice channel itself) */
         try { begun?.end(); } catch { /* half made */ }
-        feed?.end().catch(() => {});
+        /* never started: nothing to send or clear */
+        feed?.drop();
         voice.leave();
         this.sessions.delete(i.guildId);
         const t = made?.();
@@ -573,7 +578,12 @@ export class AngelBot {
     clearTimeout(live.emptyTimer);
     const s = live.session.end();
     /* the site clears this table's live names; not waited for, so the summary never waits on the site */
-    live.feed?.end().catch(e => this.log.warn(`live names: ${e.message}`));
+    if (live.feed) {
+      const game = live.feed.game;
+      const ending = live.feed.end().catch(e => this.log.warn(`live names: ${e.message}`))
+        .finally(() => { if (this.feedEnds.get(game) === ending) this.feedEnds.delete(game); });
+      this.feedEnds.set(game, ending);
+    }
     this.addSpend(s.dollars);
     this.bookLive();
     /* a check or an answer still running when it ended can add a few cents afterwards: book those too */
@@ -694,6 +704,8 @@ export class AngelBot {
     clearInterval(this.bookTimer);
     this.outbox?.stop();
     await this.endAll("Angel is shutting down");
+    /* the site told the sessions ended, within the 4 s Windows gives (it clears them itself after 30 minutes anyway) */
+    if (this.feedEnds.size) await Promise.race([Promise.allSettled([...this.feedEnds.values()]), new Promise(r => setTimeout(r, 2500).unref?.())]);
     this.client?.destroy();
   }
 }

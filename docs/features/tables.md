@@ -54,6 +54,7 @@ One folder per game table (server, channels, game, the answers switch, its own h
 - (tb-24) {unit} a table's `site` block read when whole; a wrong game id, an address that isn't https or no public key leaves it off with why (`test/tables.test.mjs`).
 - (tb-25) {unit} at a site table the table's lines go to the site and Angel's never, the end clears them; the other table on the server sends nothing (`test/tables.test.mjs`).
 - (tb-26) {unit} a site table whose key file is missing still joins and transcribes, and sends nothing (`test/tables.test.mjs`).
+- (tb-27) {unit} review 15: a quick rejoin sends nothing until the last session's clear is done; shutting down waits for the clear (`test/tables.test.mjs`).
 - (tb-23) {unit} review 13's fixes: the legacy table with and without `guildId`; a team-owned app whose owner member is missing; the owner asked once; a lookup that hangs counts as someone else's within 1.5 s; the cap line with no figure; `/angel status` with the owner not found (`test/tables.test.mjs`).
 - (tb-11) {live} after the update on the owner's PC: the old files are in the answering table's folder (the log's "moved" line), `npm run check` lists each table, and the answering table answers a spoken and a typed question as before.
 - (tb-12) {live} a listen-only test table (its own channel on the owner's server): `/angel join` there posts the listen-only notice; "Angel, ..." said and typed get no voice and no answer (typed: the one line); the transcript is in `data\sessions\<table>\`; `/angel leave` posts the summary.
