@@ -8,6 +8,7 @@ import { angelCommand, typedQuestion } from "./commands.mjs";
 import { VoiceLink } from "./voice.mjs";
 import { Session, summaryText, LISTEN_ONLY_REPLY } from "./session.mjs";
 import { Transcript, folderName } from "./transcript.mjs";
+import { feedFor } from "./sitefeed.mjs";
 import { typedAnswer, shortQuestion } from "./answer.mjs";
 import { isStopRequest } from "./wake.mjs";
 import { readSpeakers, writeSpeakers, DATA_DIR, LOCAL_FILES } from "./config.mjs";
@@ -34,7 +35,10 @@ export function threadName(at = Date.now()) {
 }
 
 export class AngelBot {
-  constructor({ cfg, log, services, dataDir = DATA_DIR, speakersFile = LOCAL_FILES.speakers, tablesDir = TABLES_DIR, VoiceLinkClass = VoiceLink }) {
+  constructor({ cfg, log, services, dataDir = DATA_DIR, speakersFile = LOCAL_FILES.speakers, tablesDir = TABLES_DIR, VoiceLinkClass = VoiceLink, fetchImpl = fetch, readFile = undefined }) {
+    /* the live names sent to a table's site (0.2.1): its calls and the key file's read, passed in for the tests */
+    this.fetchImpl = fetchImpl;
+    this.readFile = readFile;
     Object.assign(this, { cfg, log, services, dataDir, speakersFile, tablesDir, VoiceLinkClass });
     this.warnedTables = new Set();
     this.sessions = new Map(); /* guildId → { session, voiceChannelId, textChannel, emptyTimer } */
@@ -423,7 +427,7 @@ export class AngelBot {
       catch (e) { voice.leave(); return i.editReply(e.message); }
       /* anything failing after the voice join leaves voice and drops the half-made session, instead of sitting in
          the call with no session (thread review, 2026-11-14) */
-      let made = null, begun = null;
+      let made = null, begun = null, feed = null;
       try {
         await this.knowOwner(channel.guild);
         const startedAt = Date.now();
@@ -483,6 +487,8 @@ export class AngelBot {
         const terms = own && table.answers && !own.some(t => t.toLowerCase() === "stop") ? [...own.slice(0, 1), "stop", ...own.slice(1)].slice(0, 100) : own;
         const sessionsDir = table.legacy ? path.join(this.dataDir, "sessions") : path.join(this.dataDir, "sessions", table.name);
         const showCosts = await this.costsPublic(channel.guild, table);
+        /* names said here sent live to the table's site (0.2.1), when its table.json has a site block and the key is there */
+        feed = table.site ? feedFor(table, { fetchImpl: this.fetchImpl, log, readFile: this.readFile }) : null;
         const session = new Session({
           cfg, voice, post, log, showCosts,
           stt: terms ? (wav, o = {}) => this.services.stt(wav, { ...o, terms }) : this.services.stt,
@@ -494,7 +500,7 @@ export class AngelBot {
           dailyOver: () => this.dailyOver(),
           listenOnly: !table.answers,
           alert,
-          transcript: new Transcript({ dir: cfg.saveTranscript ? path.join(sessionsDir, folderName(startedAt)) : null, startedAt, title: channel.guild.name }),
+          transcript: new Transcript({ dir: cfg.saveTranscript ? path.join(sessionsDir, folderName(startedAt)) : null, startedAt, title: channel.guild.name, onLine: feed ? line => feed.push(line) : null }),
         });
         begun = session;
         voice.on("lost", why => {
@@ -517,8 +523,9 @@ export class AngelBot {
           this.end(i.guildId, why === "deaf" ? "kept going deaf" : "voice connection lost");
         });
         voice.on("rejoined", e => { session.rejoined(e).catch(err => log.warn(`after rejoining: ${err.message}`)); });
-        this.sessions.set(i.guildId, { session, table, guild: i.guild ?? null, ownerId: owner?.id ?? null, voiceChannelId: channel.id, textChannel, home, thread, emptyTimer: null });
+        this.sessions.set(i.guildId, { session, table, feed, guild: i.guild ?? null, ownerId: owner?.id ?? null, voiceChannelId: channel.id, textChannel, home, thread, emptyTimer: null });
         await session.start();
+        if (feed) { feed.start(); log.info(`table ${table.name}: names said here are sent live to its site`); }
         const keptOn = table.keptBy ? `on ${table.keptBy}'s computer` : "on the GM's computer";
         /* where she only listens she says so once, in writing, and never speaks (d-10) */
         const notice = table.answers
@@ -545,6 +552,7 @@ export class AngelBot {
       } catch (e) {
         /* its timer and decoders go with it (it leaves the voice channel itself) */
         try { begun?.end(); } catch { /* half made */ }
+        feed?.end().catch(() => {});
         voice.leave();
         this.sessions.delete(i.guildId);
         const t = made?.();
@@ -564,6 +572,8 @@ export class AngelBot {
     this.sessions.delete(guildId);
     clearTimeout(live.emptyTimer);
     const s = live.session.end();
+    /* the site clears this table's live names; not waited for, so the summary never waits on the site */
+    live.feed?.end().catch(e => this.log.warn(`live names: ${e.message}`));
     this.addSpend(s.dollars);
     this.bookLive();
     /* a check or an answer still running when it ended can add a few cents afterwards: book those too */

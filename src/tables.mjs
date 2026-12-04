@@ -7,9 +7,11 @@
 import fs from "node:fs";
 import path from "node:path";
 import { ROOT, LOCAL_FILES, readText } from "./config.mjs";
+import { isGameId } from "./sitefeed.mjs";
 
 export const TABLES_DIR = path.join(ROOT, "tables");
 export const TABLE_FILE = "table.json";
+export const SITE_KEY_FILE = "angel-site-key.txt";
 const FILE_NAMES = { houseRules: "house-rules.md", keyterms: "keyterms.txt", speakers: "speakers.json" };
 
 /* the only rules source so far is Archives of Nethys, so answering works for Pathfinder 2e alone */
@@ -59,8 +61,20 @@ export function readTable(dir, problems = []) {
     if (c === "channel" || c === "owner") costs = c;
     else { problems.push(`tables/${name}/${TABLE_FILE}: "costs" should be "channel" or "owner", not ${JSON.stringify(raw.costs)}, so the cost goes to the owner by direct message`); costs = "owner"; }
   }
+  /* names said at the table, sent live to the game's site (0.2.1): a game id, the site's address and its public
+     (publishable) key; Angel's own key is in its own file, never here. Anything wrong leaves it off. */
+  let site = null;
+  if (raw.site !== undefined && raw.site !== null) {
+    const s = raw.site, bad = why => problems.push(`tables/${name}/${TABLE_FILE}: "site" ${why}, so no names are sent live from this table`);
+    const url = String(s?.url ?? "").trim(), apikey = String(s?.apikey ?? "").trim(), gameId = String(s?.game ?? "").trim();
+    if (!s || typeof s !== "object" || Array.isArray(s)) bad("should be { \"game\": ..., \"url\": ..., \"apikey\": ... }");
+    else if (!isGameId(gameId)) bad(`needs "game", the site's id for the game (like 1b2c3d4e-...), not ${JSON.stringify(s.game ?? null)}`);
+    else if (!/^https:\/\/[^\s/]+(?:\/[^\s]*)?$/i.test(url)) bad(`needs "url", the site's https address, not ${JSON.stringify(s.url ?? null)}`);
+    else if (!apikey) bad(`needs "apikey", the site's public key`);
+    else site = { game: gameId.toLowerCase(), url, apikey, keyFile: s.keyFile ? String(s.keyFile).trim() : path.join(ROOT, "secrets", SITE_KEY_FILE) };
+  }
   return {
-    name, dir, server, channels, game, answers, keptBy, costs,
+    name, dir, server, channels, game, answers, keptBy, costs, site,
     files: Object.fromEntries(Object.entries(FILE_NAMES).map(([k, f]) => [k, path.join(dir, f)])),
   };
 }
@@ -203,5 +217,5 @@ export function answeringTable(tables) {
 export function describeTable(t) {
   if (t.legacy) return `one table (the files beside the code)${t.server ? `, server ${t.server}` : ", every server I'm in"}, answering`;
   const where = t.channels.length ? `${t.server}, ${t.channels.map(c => `#${c}`).join(", ")}` : `${t.server}, every channel`;
-  return `${where}; ${t.game || "game not named"}; ${t.answers ? "answering" : "listening only"}`;
+  return `${where}; ${t.game || "game not named"}; ${t.answers ? "answering" : "listening only"}${t.site ? "; names sent live to its site" : ""}`;
 }

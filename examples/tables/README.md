@@ -19,6 +19,10 @@ Nothing in one folder ever reaches another table. Copy `example-table` and chang
 - `costs` (optional): where the session's cost goes when it ends. `"channel"` posts it with the summary;
   `"owner"` sends it to the bot's owner by direct message and leaves it out of what the table sees. Left out: posted
   on a server the bot's owner owns, sent by direct message anywhere else.
+- `site` (optional): send the names said at this table, live, to the game on a character-sheet site that offers it
+  (`{ "game": "<the site's id for the game>", "url": "https://...", "apikey": "<the site's public key>" }`).
+  Angel's own key for the site goes in its own file, `secrets\angel-site-key.txt` beside the code (or
+  `"keyFile"` in the block), never in this file. Left out: nothing is sent anywhere.
 
 Beside it, all optional: `house-rules.md`, `keyterms.txt` and `speakers.json`, as described in the main README.
 Each session's transcript goes in `data\sessions\<folder name>\`.
