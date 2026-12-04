@@ -683,3 +683,27 @@ test("(tb-27) review 15: a quick rejoin waits for the last session's clear befor
   await stopping;
   assert.equal(calls.at(-1), "cleared", "the clear finished before stop() returned");
 });
+
+test("(tb-28) review 16: an old session's clear finishing late never removes a newer session's pending clear", async () => {
+  const root = tmp();
+  makeTable(root, "dh", { server: "111", game: "Another Game", answers: false, site: { game: SITE_GAME, url: "https://site.invalid", apikey: "pub", keyFile: "keyfile" } });
+  const releases = [];
+  const fetchImpl = async url => {
+    if (url.endsWith("journal_heard_end")) await new Promise(r => releases.push(r));
+    return { status: 200, ok: true, json: async () => ({ on: true }) };
+  };
+  const w = world(), { bot } = makeBot(root, { fetchImpl, readFile: () => SITE_KEY });
+  await bot.onInteraction(interaction(w, "join", w.listen));
+  await bot.end("111", "a");
+  for (let n = 0; n < 20 && releases.length < 1; n++) await sleep(5);
+  await bot.onInteraction(interaction(w, "join", w.listen));
+  await bot.end("111", "b");
+  const second = bot.feedEnds.get(SITE_GAME);
+  releases[0]();
+  await sleep(20);
+  assert.equal(bot.feedEnds.get(SITE_GAME), second, "B's clear is still waited for");
+  for (let n = 0; n < 20 && releases.length < 2; n++) await sleep(5);
+  releases[1]();
+  for (let n = 0; n < 20 && bot.feedEnds.size; n++) await sleep(5);
+  assert.equal(bot.feedEnds.size, 0);
+});

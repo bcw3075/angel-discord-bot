@@ -701,11 +701,13 @@ export class AngelBot {
   }
 
   async stop() {
+    /* counted from the start: Windows gives about 4 s in all (review 16) */
+    const deadline = Date.now() + 2500;
     clearInterval(this.bookTimer);
     this.outbox?.stop();
     await this.endAll("Angel is shutting down");
     /* the site told the sessions ended, within the 4 s Windows gives (it clears them itself after 30 minutes anyway) */
-    if (this.feedEnds.size) await Promise.race([Promise.allSettled([...this.feedEnds.values()]), new Promise(r => setTimeout(r, 2500).unref?.())]);
+    if (this.feedEnds.size) await Promise.race([Promise.allSettled([...this.feedEnds.values()]), new Promise(r => setTimeout(r, Math.max(0, deadline - Date.now())).unref?.())]);
     this.client?.destroy();
   }
 }

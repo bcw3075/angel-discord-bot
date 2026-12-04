@@ -234,3 +234,15 @@ test("(lm-15) review 15: a feed told to wait for an earlier clear sends nothing 
   await g.end();
   assert.equal(d.calls.length, 0);
 });
+
+test("(lm-16) review 16: lines pushed while a send is under way, then the send failing: the cap holds before any later push", async () => {
+  let release;
+  const gate = new Promise(r => { release = r; });
+  const s = site(async () => { await gate; return new Error("down"); }), f = make(s, { log: logger() });
+  f.push({ text: "a".repeat(3000), kind: "voice" });
+  const sending = f.tick();
+  for (let i = 0; i < 4; i++) f.push({ text: String(i).repeat(9990), kind: "voice" });
+  release();
+  await sending;
+  assert.ok(f.waiting.reduce((n, t) => n + t.length + 1, 0) <= 40000);
+});

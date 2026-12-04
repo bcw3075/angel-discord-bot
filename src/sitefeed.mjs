@@ -82,6 +82,8 @@ export class SiteFeed {
 
   /* a session that never started: nothing sent, nothing cleared */
   drop() {
+    /* already ending (the session was ended while it started): that end finishes its clear (review 16) */
+    if (this.ended) return;
     this.stopped = true;
     this.ended = true;
     this.waiting = [];
@@ -91,7 +93,7 @@ export class SiteFeed {
   trim() {
     let size = this.waiting.reduce((n, t) => n + t.length + 1, 0), dropped = 0;
     while (size > MAX_WAITING_CHARS && this.waiting.length > 1) { size -= this.waiting.shift().length + 1; dropped++; }
-    if (dropped && !this.droppedTold) { this.droppedTold = true; this.log?.warn?.("live names: the site has been out of reach a while, so the oldest lines waiting for it are dropped"); }
+    if (dropped && !this.droppedTold) { this.droppedTold = true; this.log?.warn?.("live names: more than 40,000 characters were waiting to be sent, so the oldest are dropped"); }
   }
 
   start() {
