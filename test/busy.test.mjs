@@ -1445,3 +1445,30 @@ test("(se-16) the usual check's stop begun before the question leaves another pl
   await x.s.answering;
   assert.deepEqual([...answers(x.voice)].sort(), ["clip:Answer to: Angel, what does grabbed do?", "clip:Answer to: Angel, what does prone do?"]);
 });
+
+/* ---- the owner, 2026-12-05: unasked small talk in the reply window broke into the game ---- */
+test("(se-18) small talk taken as a reply without her name is dropped when the table is busy: no \"I'm ready\", no voice, no post; with her name, or a rules reply, it still waits", async () => {
+  const x = await started(setup());
+  x.s.answer = async q => ({ say: `Answer to: ${q.question}`, sources: [], lookups: 0, dollars: 0.01 });
+  x.voice.talk("p2", true, Date.now() - 500);
+  x.s.ask({ question: "That's how I figured it worked.", asker: "Mira", via: "voice", userId: "p1", at: Date.now(), chat: true, unnamed: true, turn: 0 });
+  await until(() => (x.s.counts.droppedChat ?? 0) === 1, 3000);
+  await x.s.answering;
+  assert.equal(x.voice.spoken.length, 0, "nothing said, not even an I'm ready");
+  assert.equal(x.readies.length, 0);
+  assert.equal(x.posted.length, 0, "small talk is never typed");
+  /* a rules reply without her name still waits for the gap */
+  x.s.ask({ question: "And with a shield?", asker: "Mira", via: "voice", userId: "p1", at: Date.now(), chat: false, unnamed: true, turn: 0 });
+  await until(() => x.s.holding?.asker === "Mira", 3000);
+  stops(x, "p2");
+  await until(() => answers(x.voice).length === 1, 3000);
+  assert.equal(x.s.counts.droppedChat, 1);
+});
+
+test("(se-18) unnamed small talk with a quiet table is still said", async () => {
+  const x = await started(setup());
+  x.s.answer = async q => ({ say: `Answer to: ${q.question}`, sources: [], lookups: 0, dollars: 0.01 });
+  x.s.ask({ question: "Thanks, Angel.", asker: "Mira", via: "voice", userId: "p1", at: Date.now(), chat: true, unnamed: true, turn: 0 });
+  await until(() => answers(x.voice).length === 1, 3000);
+  assert.equal(x.s.counts.droppedChat ?? 0, 0);
+});

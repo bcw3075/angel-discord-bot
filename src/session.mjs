@@ -1079,6 +1079,15 @@ export class Session {
     const busyAtStart = f.busy();
     if (h.signal) { this.endWatch(h); return this.held(h); }
     if (!busyAtStart && h.mode !== "invite" && !this.unheard(qc.at)) { this.endWatch(h); return "go"; }
+    /* small talk taken as a reply without her name, ready while the table talks: dropped, never held for a gap and
+       never announced with an "I'm ready" (the owner, 2026-12-05: twice she broke into the game with "Happy to help"
+       and "hold that thought" when nobody had asked). Rules answers and anything said with her name still wait. */
+    if (busyAtStart && qc.chat && qc.unnamed) {
+      this.endWatch(h);
+      this.counts.droppedChat = (this.counts.droppedChat ?? 0) + 1;
+      this.log.info(`the table is busy as ${qc.asker}'s small talk (a reply, no name) is ready: dropped, not held`);
+      return "dropped";
+    }
     h.ready = true;
     if (h.goCarried) h.goAsked = true;
     h.since = this.now();
