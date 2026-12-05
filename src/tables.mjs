@@ -53,6 +53,12 @@ export function readTable(dir, problems = []) {
     answers = false;
   }
   const keptBy = String(raw.transcriptKeptBy ?? "").trim().slice(0, 40);
+  /* a table used only when it is named in /angel join's table choice (2026-12-05: a second game played in the same
+     channels as the server's usual table); anything but true leaves it off, with a problem line when it was wrong */
+  let byName = asBool(raw.byName, null);
+  /* a mistake leaves the table out: read as false it could become the server's usual table */
+  if (byName === null && raw.byName !== undefined) { problems.push(`tables/${name}/${TABLE_FILE}: "byName" should be true or false, not ${JSON.stringify(raw.byName)}, so the table is left out`); return null; }
+  byName = byName === true;
   /* where a session's cost goes (Rhea, 2026-11-28): "channel" posts it with the summary, "owner" sends it to the bot's
      owner by direct message; left out, it is posted only on a server the bot's owner owns */
   let costs = null;
@@ -74,7 +80,7 @@ export function readTable(dir, problems = []) {
     else site = { game: gameId.toLowerCase(), url, apikey, keyFile: s.keyFile ? path.resolve(ROOT, String(s.keyFile).trim()) : path.join(ROOT, "secrets", SITE_KEY_FILE) };
   }
   return {
-    name, dir, server, channels, game, answers, keptBy, costs, site,
+    name, dir, server, channels, game, answers, keptBy, costs, site, byName,
     files: Object.fromEntries(Object.entries(FILE_NAMES).map(([k, f]) => [k, path.join(dir, f)])),
   };
 }
@@ -157,10 +163,18 @@ export function namedBy(tables, guild, channel) {
 }
 
 /* The table for something typed in `channel` on `guild`: the one naming that channel; else the one table on that
-   server; else, of several there, the one that names no channels. `why` says why none was found. */
-export function pickTable(tables, guild, channel) {
-  const here = tables.list.filter(t => onServer(t, guild));
-  if (!here.length) return { table: null, why: "none" };
+   server; else, of several there, the one that names no channels. Tables marked `byName` never count here. `why` says
+   why none was found. With `name` (/angel join's table choice, 2026-12-05) it is that table, and only one on this
+   server, so a table on another server can never be loaded. */
+export function pickTable(tables, guild, channel, { name = null } = {}) {
+  const all = tables.list.filter(t => onServer(t, guild));
+  if (name != null && String(name).trim()) {
+    const want = String(name).trim().toLowerCase();
+    const named = all.find(t => !t.legacy && t.name.toLowerCase() === want);
+    return named ? { table: named, byName: true } : { table: null, why: "noSuch", asked: String(name).trim().slice(0, 60), names: all.filter(t => !t.legacy).map(t => t.name) };
+  }
+  const here = all.filter(t => !t.byName);
+  if (!here.length) return all.length ? { table: null, why: "byNameOnly", names: all.map(t => t.name) } : { table: null, why: "none" };
   /* a channel that couldn't be looked up (a thread whose parent is unknown) can't be told apart where tables share a
      server (review 2 of 0.2.0) */
   if (channel?.unknown && here.length > 1) return { table: null, why: "unknown" };
@@ -171,6 +185,15 @@ export function pickTable(tables, guild, channel) {
   const wholeServer = here.filter(t => !t.channels.length);
   if (wholeServer.length === 1) return { table: wholeServer[0] };
   return { table: null, why: "several", names: here.map(t => t.name) };
+}
+
+/* /angel join's table choice as it is typed: the tables on this server whose name has the typed text, at most 25
+   (Discord's limit), the server's usual tables first */
+export function tableChoices(tables, guild, typed = "") {
+  const want = String(typed ?? "").trim().toLowerCase();
+  return tables.list.filter(t => !t.legacy && onServer(t, guild) && t.name.toLowerCase().includes(want))
+    .sort((a, b) => Number(a.byName) - Number(b.byName) || a.name.localeCompare(b.name))
+    .slice(0, 25).map(t => ({ name: t.byName ? `${t.name} (picked by name)` : t.name, value: t.name }));
 }
 
 /* Before 0.2.0 a table's files sat beside the code. Once tables/ exists they move into the table they belonged to,
@@ -217,5 +240,5 @@ export function answeringTable(tables) {
 export function describeTable(t) {
   if (t.legacy) return `one table (the files beside the code)${t.server ? `, server ${t.server}` : ", every server I'm in"}, answering`;
   const where = t.channels.length ? `${t.server}, ${t.channels.map(c => `#${c}`).join(", ")}` : `${t.server}, every channel`;
-  return `${where}; ${t.game || "game not named"}; ${t.answers ? "answering" : "listening only"}${t.site ? "; names sent live to its site" : ""}`;
+  return `${where}${t.byName ? " (only when picked by name in /angel join)" : ""}; ${t.game || "game not named"}; ${t.answers ? "answering" : "listening only"}${t.site ? "; names sent live to its site" : ""}`;
 }
