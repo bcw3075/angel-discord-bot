@@ -1472,3 +1472,24 @@ test("(se-18) unnamed small talk with a quiet table is still said", async () => 
   await until(() => answers(x.voice).length === 1, 3000);
   assert.equal(x.s.counts.droppedChat ?? 0, 0);
 });
+
+test("(se-18) review 18: unasked small talk let go for want of a gap is typed nowhere and closes its reply window; a named one is still typed", async () => {
+  for (const unnamed of [true, false]) {
+    const x = await started(setup());
+    x.s.answer = async q => ({ say: `Answer to: ${q.question}`, sources: [], lookups: 0, dollars: 0.01 });
+    /* the hold itself is busy.test's other cases; here only what follows a let-go */
+    x.s.takeFloor = async () => { x.s.counts.letGo++; return "letgo"; };
+    x.s.replyTo = { userId: "p1", from: Date.now(), turn: 0 };
+    x.s.ask({ question: "Huh, interesting.", asker: "Mira", via: "voice", userId: "p1", at: Date.now(), chat: true, unnamed, turn: 0 });
+    await until(() => x.s.counts.questions >= 1 || x.posted.length > 0 || (x.s.counts.droppedChat ?? 0) > 0, 3000);
+    await sleep(50); await x.s.answering;
+    if (unnamed) {
+      assert.equal(x.posted.length, 0, "not typed with the let-go note");
+      assert.equal(x.s.replyTo, null, "the window that took it is closed");
+      assert.deepEqual([x.s.counts.droppedChat, x.s.counts.letGo], [1, 0]);
+    } else {
+      assert.equal(x.posted.length, 1, "small talk said with her name is still typed (se-11)");
+    }
+    x.s.end();
+  }
+});

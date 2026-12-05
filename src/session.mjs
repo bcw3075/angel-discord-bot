@@ -927,6 +927,15 @@ export class Session {
        small-talk reply that was only going to be spoken is typed instead, unless she was told to stop */
     /* the limit reached closes their window whether or not her voice got it out (review 9) */
     if (via === "voice" && userId && run >= 3 && this.replyTo?.userId === userId) this.replyTo = null;
+    /* unasked small talk that didn't get out is gone, typed nowhere, and the reply window that took it closes: it
+       was most likely table talk (the owner, 2026-12-05; review 18). One that looked something up was a rules answer
+       after all and is posted as usual above. */
+    if ((floor === "dropped" || floor === "letgo") && chat && unnamed && !(result.lookups > 0 || result.sources?.length)) {
+      if (via === "voice" && userId && this.replyTo?.userId === userId) this.replyTo = null;
+      if (floor === "letgo") { this.counts.letGo--; this.counts.droppedChat = (this.counts.droppedChat ?? 0) + 1; this.log.info(`${asker}'s small talk (a reply, no name) got no gap: dropped, not typed`); }
+      startLog();
+      return;
+    }
     if (floor === "letgo") {
       /* no gap came in time: the written answer says so, and the asker can still ask "what was it?" without her name */
       startLog();
@@ -1113,7 +1122,8 @@ export class Session {
        them unsaid (a fraction of a cent) */
     /* written only when she may need it: the table busy now, or once it is (nothing is paid for a just-said line) */
     let readyMade = null;
-    const makeReady = () => readyMade ??= (!this.readyLine ? Promise.reject(new Error("nothing to write it")) : Promise.resolve()
+    const makeReady = () => readyMade ??= (!this.readyLine ? Promise.reject(new Error("nothing to write it"))
+      : qc.chat && qc.unnamed ? Promise.reject(new Error("unasked small talk has none")) : Promise.resolve()
       .then(() => this.readyLine({ question: qc.meaning || qc.question, asker: who, earlier: this.readies.slice(-5) }))
       .then(async r => {
         this.costs.claude += r?.dollars ?? 0;
@@ -1158,6 +1168,9 @@ export class Session {
       /* her "I'm ready": once, only while someone is talking, never after "hold on"; the time limit still counts while
          her words are being written */
       const cutIn = async () => {
+        /* unasked small talk never announces itself, and nothing is paid for one (review 18: a table that went busy
+           after she started waiting) */
+        if (qc.chat && qc.unnamed) return;
         let timer;
         const late = new Promise(r => { timer = setTimeout(() => r({ late: true }), left()); });
         const got = await Promise.race([ready().catch(e => ({ failed: e })), h.kicked, late]);
