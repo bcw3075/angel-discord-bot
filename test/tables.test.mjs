@@ -6,7 +6,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { EventEmitter } from "node:events";
-import { loadTables, readTable, pickTable, moveOldFiles, answeringTable, describeTable, pinServers } from "../src/tables.mjs";
+import { loadTables, readTable, pickTable, tableChoices, moveOldFiles, answeringTable, describeTable, pinServers } from "../src/tables.mjs";
 import { AngelBot } from "../src/bot.mjs";
 import { Session, LISTEN_ONLY_REPLY, summaryText } from "../src/session.mjs";
 import { DEFAULTS } from "../src/config.mjs";
@@ -706,4 +706,110 @@ test("(tb-28) review 16: an old session's clear finishing late never removes a n
   releases[1]();
   for (let n = 0; n < 20 && bot.feedEnds.size; n++) await sleep(5);
   assert.equal(bot.feedEnds.size, 0);
+});
+
+/* ---- picking a table by name in /angel join (2026-12-05: a second game in the same channels as the usual one) ---- */
+function withGuest() {
+  const root = twoTables();
+  makeTable(root, "guest", { server: "111", game: "pf2e", answers: true, byName: true }, { "house-rules.md": "", "speakers.json": '{"p1":{"name":"Rook","role":"GM"},"gm":{"name":"Dana","role":"player"}}' });
+  return root;
+}
+
+test("(tb-29) a byName table is never the usual one; picked by name only on its own server; a wrong byName leaves it out", () => {
+  const root = withGuest();
+  makeTable(root, "elsewhere", { server: "222", game: "pf2e", answers: true, byName: true });
+  makeTable(root, "typo", { server: "111", game: "pf2e", answers: true, byName: "sometimes" });
+  const t = loadTables({ dir: root });
+  assert.ok(!t.list.some(x => x.name === "typo"), "a byName that can't be read leaves the table out");
+  assert.ok(t.problems.some(p => /"byName" should be true or false/.test(p)));
+  assert.equal(pickTable(t, guildA, { id: "c1", name: "general" }).table.name, "main", "the usual table is unchanged");
+  assert.equal(pickTable(t, guildA, { id: "c2", name: "listen-test" }).table.name, "quiet", "a channel's own table too");
+  const g = pickTable(t, guildA, { id: "c1", name: "general" }, { name: "Guest" });
+  assert.deepEqual([g.table.name, g.byName], ["guest", true], "by name, any case, in any channel");
+  assert.equal(pickTable(t, guildA, { id: "c2", name: "listen-test" }, { name: "main" }).table.name, "main", "a name beats the channel");
+  const no = pickTable(t, guildA, { id: "c1" }, { name: "elsewhere" });
+  assert.equal(no.table, null, "another server's table can never be picked");
+  assert.equal(no.why, "noSuch");
+  assert.deepEqual(no.names.sort(), ["guest", "main", "quiet"]);
+  const only = loadTables({ dir: (() => { const r = tmp(); makeTable(r, "g", { server: "111", game: "pf2e", answers: true, byName: true }); return r; })() });
+  assert.equal(pickTable(only, guildA, { id: "c1" }).why, "byNameOnly");
+  assert.deepEqual(tableChoices(t, guildA, ""), [{ name: "main", value: "main" }, { name: "quiet", value: "quiet" }, { name: "guest (picked by name)", value: "guest" }]);
+  assert.deepEqual(tableChoices(t, guildA, "GU").map(c => c.value), ["guest"]);
+  assert.deepEqual(tableChoices(t, guildB, "").map(c => c.value), ["elsewhere"], "each server sees only its own");
+  assert.match(describeTable(t.list.find(x => x.name === "guest")), /only when picked by name/);
+  assert.equal(answeringTable(t).table?.name, "main", "Test Angel.cmd uses the usual answering table, not a byName one");
+});
+
+test("(tb-30) /angel join table:guest uses that table's GM, rules and folder; leave, stop and typed questions in its channel stay with it", async () => {
+  const root = withGuest(), w = world(), { bot, answers, dataDir } = makeBot(root);
+  const i = interaction(w, "join", w.general, { strings: { table: "guest" } });
+  await bot.onInteraction(i);
+  const live = bot.sessions.get("111");
+  assert.equal(live.table.name, "guest");
+  assert.equal(live.byName, true);
+  assert.equal(live.session.speakerOf("p1").role, "GM", "the table's own GM");
+  assert.equal(live.session.speakerOf("gm").role, "player", "the server's manager is a player here");
+  assert.equal(bot.gmName(w.guild, live.table), "Rook");
+  assert.ok(fs.existsSync(path.join(dataDir, "sessions", "guest")));
+  assert.ok(!fs.existsSync(path.join(dataDir, "sessions", "main")));
+  /* in the channel it was joined from, whose usual table is main: still the guest table */
+  const replies = [];
+  await bot.onMessage({ author: { id: "p1", bot: false }, guild: w.guild, channel: w.general, channelId: "c1", content: "Angel, flanking?", reply: async r => { replies.push(r.content); } });
+  await sleep(20);
+  const st = interaction(w, "status", w.general);
+  await bot.onInteraction(st);
+  assert.doesNotMatch(JSON.stringify(st.replies), /another table/, "status there is about this session");
+  const again = interaction(w, "join", w.general);
+  await bot.onInteraction(again);
+  assert.match(JSON.stringify(again.replies), /already listening/);
+  /* another channel's own table can't end it */
+  const other = interaction(w, "leave", w.listen);
+  await bot.onInteraction(other);
+  assert.match(JSON.stringify(other.replies), /another table on this server right now \(guest\)/);
+  const leave = interaction(w, "leave", w.general);
+  await bot.onInteraction(leave);
+  assert.equal(bot.sessions.has("111"), false, "/angel leave in its own channel ends it");
+  assert.ok(answers.every(a => a.table?.name !== "main"), "nothing was answered with the usual table's rules");
+});
+
+test("(tb-31) /angel join with a table that isn't this server's, or only byName tables and no choice: she says so and doesn't join", async () => {
+  const root = withGuest(), w = world(), { bot } = makeBot(root);
+  const i = interaction(w, "join", w.general, { strings: { table: "nope" } });
+  await bot.onInteraction(i);
+  assert.match(i.replies[0].content, /no table called "nope" on this server \(its tables: guest, main, quiet\)/);
+  assert.equal(bot.sessions.has("111"), false);
+  const r = tmp(); makeTable(r, "g", { server: "111", game: "pf2e", answers: true, byName: true });
+  const { bot: b2 } = makeBot(r);
+  const j = interaction(w, "join", w.general);
+  await b2.onInteraction(j);
+  assert.match(j.replies[0].content, /only used when picked by name \(g\)/);
+  /* the choice offered as it is typed: this server's tables */
+  let offered = null;
+  await bot.onInteraction({ isAutocomplete: () => true, commandName: "angel", guildId: "111", guild: w.guild, options: { getFocused: () => "ue" }, respond: async c => { offered = c; } });
+  assert.deepEqual(offered.map(c => c.value), ["guest"]);
+});
+
+test("(tb-33) review 17: a usual table naming the shared voice channel doesn't refuse a table picked by name; a byName table naming it doesn't refuse the usual one; long names left out of the choice; folders differing in case", async () => {
+  const root = tmp();
+  makeTable(root, "main", { server: "111", channels: ["general", "vc1"], game: "pf2e", answers: true });
+  makeTable(root, "guest", { server: "111", game: "pf2e", answers: true, byName: true });
+  const w = world(), { bot } = makeBot(root);
+  await bot.onInteraction(interaction(w, "join", w.general, { strings: { table: "guest" } }));
+  assert.equal(bot.sessions.get("111")?.table.name, "guest", "joined although main names the voice channel");
+  await bot.end("111", "test");
+  const r2 = tmp();
+  makeTable(r2, "main", { server: "111", game: "pf2e", answers: true });
+  makeTable(r2, "guest", { server: "111", channels: ["vc1"], game: "pf2e", answers: true, byName: true });
+  const { bot: b2 } = makeBot(r2);
+  await b2.onInteraction(interaction(w, "join", w.general));
+  assert.equal(b2.sessions.get("111")?.table.name, "main", "the usual join isn't refused by a byName table's channel");
+  await b2.end("111", "test");
+  const r3 = tmp();
+  makeTable(r3, "x".repeat(61), { server: "111", game: "pf2e", answers: true, byName: true });
+  makeTable(r3, "Guest", { server: "111", game: "pf2e", answers: true, byName: true });
+  makeTable(r3, "guest", { server: "111", game: "pf2e", answers: true, byName: true });
+  const t3 = loadTables({ dir: r3 });
+  assert.deepEqual(tableChoices(t3, guildA, "").map(c => c.value).sort(), ["Guest", "guest"]);
+  assert.equal(pickTable(t3, guildA, { id: "c1" }, { name: "guest" }).table.name, "guest", "the exact spelling wins");
+  assert.equal(pickTable(t3, guildA, { id: "c1" }, { name: "GUEST" }).table, null, "two that differ only in case: neither");
 });

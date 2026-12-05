@@ -12,7 +12,7 @@ import { feedFor } from "./sitefeed.mjs";
 import { typedAnswer, shortQuestion } from "./answer.mjs";
 import { isStopRequest } from "./wake.mjs";
 import { readSpeakers, writeSpeakers, DATA_DIR, LOCAL_FILES } from "./config.mjs";
-import { loadTables, pickTable, namedBy, onServer, pinServers, describeTable, TABLES_DIR } from "./tables.mjs";
+import { loadTables, pickTable, tableChoices, namedBy, onServer, pinServers, describeTable, TABLES_DIR } from "./tables.mjs";
 import { inviteUrl } from "./setup.mjs";
 import { Outbox, placesOf } from "./outbox.mjs";
 import { DirectReplies } from "./dm.mjs";
@@ -243,6 +243,12 @@ export class AngelBot {
   /* the table for where something was typed; null when none is set up there */
   tableFor(guild, channel) { return pickTable(this.tables(), guild, channel); }
 
+  /* A session joined with a table picked by name keeps it for what is typed in its own channel and thread: there the
+     channel's usual table would otherwise win and lock out leave, stop and typed questions (2026-12-05) */
+  liveByName(live, channelId) {
+    return !!live?.byName && !!channelId && [live.textChannel?.id, live.thread?.id].filter(Boolean).map(String).includes(String(channelId));
+  }
+
   /* a table answers only on its own server. Before tables, guildId set meant only there (every answer costs money);
      compared as text, since an id is too long to survive being written as a JSON number */
   serves(guild) {
@@ -306,16 +312,25 @@ export class AngelBot {
   }
 
   async onInteraction(i) {
-    if (!i.isChatInputCommand() || i.commandName !== "angel") return;
+    /* /angel join's table choice, offered as it is typed: only this server's tables */
+    if (i.isAutocomplete?.() && i.commandName === "angel") {
+      const g = i.guild ?? { id: i.guildId };
+      const tables = this.tables();
+      const choices = tables.list.some(t => onServer(t, g)) ? tableChoices(tables, g, i.options?.getFocused?.() ?? "") : [];
+      return i.respond(choices).catch(e => this.log.warn(`couldn't offer the tables: ${e.message}`));
+    }
+    if (!i.isChatInputCommand?.() || i.commandName !== "angel") return;
     if (!this.serves(i.guild ?? i.guildId)) return i.reply({ content: "No table is set up for this server, so I don't work here.", ...EPHEMERAL });
     const sub = i.options.getSubcommand();
     const live = this.sessions.get(i.guildId);
     /* the table of the channel it was typed in; the live session's table when it is the same one. A channel not
        cached (a thread) is fetched, so a thread is still known by its parent (review 1 of 0.2.0) */
     /* looked up only where it matters: a server with more than one table (review 3) */
-    const shared = this.tables().list.filter(t => onServer(t, i.guild ?? { id: i.guildId })).length > 1;
+    const shared = this.tables().list.filter(t => !t.byName && onServer(t, i.guild ?? { id: i.guildId })).length > 1;
     const typedIn = i.channel ?? (shared ? await lookUp(i.client, i.channelId) : null) ?? { id: i.channelId, unknown: true };
-    const pick = this.tableFor(i.guild ?? { id: i.guildId }, typedIn);
+    const wanted = sub === "join" ? i.options.getString("table") : null;
+    const pick = wanted ? pickTable(this.tables(), i.guild ?? { id: i.guildId }, typedIn, { name: wanted })
+      : this.liveByName(live, i.channelId) ? { table: live.table } : this.tableFor(i.guild ?? { id: i.guildId }, typedIn);
     const table = this.sameTable(live, pick.table) ? live.table : pick.table;
     if (sub === "join") return this.join(i, pick);
     /* leave, stop and status are about the server's one session: from another table's channel they don't touch it
@@ -398,14 +413,15 @@ export class AngelBot {
 
   async join(i, pick = this.tableFor(i.guild ?? { id: i.guildId }, i.channel ?? { id: i.channelId })) {
     const table = pick.table;
-    /* no table set up where it was typed: she doesn't join (no way to pick one by hand, so one table's rulings can't
-       be loaded at another) */
+    /* no table set up where it was typed, or the table named isn't one of this server's: she doesn't join (only this
+       server's tables can be picked by name, so another server's rulings can't be loaded here) */
     if (!table) return i.reply({ content: noTableText(pick), ...EPHEMERAL });
     const channel = i.member?.voice?.channel;
     if (!channel) return i.reply({ content: "Join a voice channel first, then use `/angel join`.", ...EPHEMERAL });
     /* a voice channel another table names is that table's game: not joined as this one (review 1 of 0.2.0) */
     const naming = namedBy(this.tables(), channel.guild ?? i.guild, channel);
-    if (naming.length && !naming.some(t => t.name === table.name)) return i.reply({ content: `That voice channel belongs to another table (${naming.map(t => t.name).join(", ")}). Type \`/angel join\` in that table's text channel.`, ...EPHEMERAL });
+    /* a table picked by name is the caller's own choice, made for a game played in another table's channels (review 17) */
+    if (!pick.byName && naming.length && !naming.some(t => t.name === table.name)) return i.reply({ content: `That voice channel belongs to another table (${naming.map(t => t.name).join(", ")}). Type \`/angel join\` in that table's text channel.`, ...EPHEMERAL });
     if (this.sessions.has(i.guildId)) return i.reply({ content: `I'm already listening in <#${this.sessions.get(i.guildId).voiceChannelId}>.`, ...EPHEMERAL });
     /* marked before the first await, so a second /angel join in the same moment can't make a second session */
     if (this.joining.has(i.guildId)) return i.reply({ content: "I'm already on my way in.", ...EPHEMERAL });
@@ -527,7 +543,7 @@ export class AngelBot {
           this.end(i.guildId, why === "deaf" ? "kept going deaf" : "voice connection lost");
         });
         voice.on("rejoined", e => { session.rejoined(e).catch(err => log.warn(`after rejoining: ${err.message}`)); });
-        this.sessions.set(i.guildId, { session, table, feed, guild: i.guild ?? null, ownerId: owner?.id ?? null, voiceChannelId: channel.id, textChannel, home, thread, emptyTimer: null });
+        this.sessions.set(i.guildId, { session, table, byName: !!pick.byName, feed, guild: i.guild ?? null, ownerId: owner?.id ?? null, voiceChannelId: channel.id, textChannel, home, thread, emptyTimer: null });
         await session.start();
         if (feed) { feed.start(); log.info(`table ${table.name}: names said here are sent live to its site`); }
         const keptOn = table.keptBy ? `on ${table.keptBy}'s computer` : "on the GM's computer";
@@ -565,7 +581,7 @@ export class AngelBot {
         log.error(`couldn't start the session: ${e.message}`);
         return i.editReply(`I couldn't start the session: ${e.message}`).catch(() => {});
       }
-      log.info(`session started in ${channel.guild.name} / ${channel.name}${table.legacy ? "" : ` (table ${table.name}, ${table.answers ? "answering" : "listening only"})`}`);
+      log.info(`session started in ${channel.guild.name} / ${channel.name}${table.legacy ? "" : ` (table ${table.name}${pick.byName ? ", picked by name" : ""}, ${table.answers ? "answering" : "listening only"})`}`);
     } finally {
       this.joining.delete(i.guildId);
     }
@@ -619,7 +635,7 @@ export class AngelBot {
     if (!this.serves(m.guild)) return;
     const live = this.sessions.get(m.guild.id);
     /* the table of the channel it was typed in (0.2.0); the session only hears its own table's channels */
-    const picked = this.tableFor(m.guild, m.channel ?? { id: m.channelId }).table;
+    const picked = this.liveByName(live, m.channelId) ? live.table : this.tableFor(m.guild, m.channel ?? { id: m.channelId }).table;
     const mine = this.sameTable(live, picked) ? live : null;
     /* the session's table as it was at the join: a table.json edit mid-session never splits its voice and typed sides */
     const table = mine ? mine.table : picked;
@@ -723,6 +739,8 @@ async function lookUp(client, id) {
 /* why /angel did nothing where it was typed */
 export function noTableText(pick) {
   if (pick?.why === "unknown") return "I couldn't look this channel up, and more than one table is set up on this server, so I can't tell which table you mean. Try again in a moment, or use the table's own channel.";
+  if (pick?.why === "noSuch") return `There's no table called "${pick.asked}" on this server${pick.names?.length ? ` (its tables: ${pick.names.join(", ")})` : ""}, so I didn't join.`;
+  if (pick?.why === "byNameOnly") return `This server's tables are only used when picked by name (${pick.names.join(", ")}). Use \`/angel join\` with its table choice.`;
   if (pick?.why === "several") return `More than one table is set up on this server (${pick.names.join(", ")}), and none names this channel. Use the channel of your table.`;
   return "No table is set up for this channel, so I don't join or answer here.";
 }

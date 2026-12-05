@@ -16,6 +16,9 @@ Nothing in one folder ever reaches another table. Copy `example-table` and chang
   and never speaks). Left out or unreadable means `false`.
 - `transcriptKeptBy` (optional): whose computer the transcript is kept on, as the join notice says it
   (`"Sam"` gives "on Sam's computer"). Left out: "the GM's computer".
+- `byName` (optional, `true`): the table is used only when it is picked in `/angel join`'s `table` choice, never
+  as a channel's usual table. For a second game played in the same channels as another table. Only this server's
+  tables can be picked.
 - `costs` (optional): where the session's cost goes when it ends. `"channel"` posts it with the summary;
   `"owner"` sends it to the bot's owner by direct message and leaves it out of what the table sees. Left out: posted
   on a server the bot's owner owns, sent by direct message anywhere else.
