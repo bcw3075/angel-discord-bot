@@ -787,3 +787,28 @@ test("(tb-31) /angel join with a table that isn't this server's, or only byName 
   await bot.onInteraction({ isAutocomplete: () => true, commandName: "angel", guildId: "111", guild: w.guild, options: { getFocused: () => "ue" }, respond: async c => { offered = c; } });
   assert.deepEqual(offered.map(c => c.value), ["guest"]);
 });
+
+test("(tb-33) review 17: a usual table naming the shared voice channel doesn't refuse a table picked by name; a byName table naming it doesn't refuse the usual one; long names left out of the choice; folders differing in case", async () => {
+  const root = tmp();
+  makeTable(root, "main", { server: "111", channels: ["general", "vc1"], game: "pf2e", answers: true });
+  makeTable(root, "guest", { server: "111", game: "pf2e", answers: true, byName: true });
+  const w = world(), { bot } = makeBot(root);
+  await bot.onInteraction(interaction(w, "join", w.general, { strings: { table: "guest" } }));
+  assert.equal(bot.sessions.get("111")?.table.name, "guest", "joined although main names the voice channel");
+  await bot.end("111", "test");
+  const r2 = tmp();
+  makeTable(r2, "main", { server: "111", game: "pf2e", answers: true });
+  makeTable(r2, "guest", { server: "111", channels: ["vc1"], game: "pf2e", answers: true, byName: true });
+  const { bot: b2 } = makeBot(r2);
+  await b2.onInteraction(interaction(w, "join", w.general));
+  assert.equal(b2.sessions.get("111")?.table.name, "main", "the usual join isn't refused by a byName table's channel");
+  await b2.end("111", "test");
+  const r3 = tmp();
+  makeTable(r3, "x".repeat(61), { server: "111", game: "pf2e", answers: true, byName: true });
+  makeTable(r3, "Guest", { server: "111", game: "pf2e", answers: true, byName: true });
+  makeTable(r3, "guest", { server: "111", game: "pf2e", answers: true, byName: true });
+  const t3 = loadTables({ dir: r3 });
+  assert.deepEqual(tableChoices(t3, guildA, "").map(c => c.value).sort(), ["Guest", "guest"]);
+  assert.equal(pickTable(t3, guildA, { id: "c1" }, { name: "guest" }).table.name, "guest", "the exact spelling wins");
+  assert.equal(pickTable(t3, guildA, { id: "c1" }, { name: "GUEST" }).table, null, "two that differ only in case: neither");
+});

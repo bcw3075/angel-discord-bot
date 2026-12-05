@@ -315,7 +315,8 @@ export class AngelBot {
     /* /angel join's table choice, offered as it is typed: only this server's tables */
     if (i.isAutocomplete?.() && i.commandName === "angel") {
       const g = i.guild ?? { id: i.guildId };
-      const choices = this.serves(g) ? tableChoices(this.tables(), g, i.options?.getFocused?.() ?? "") : [];
+      const tables = this.tables();
+      const choices = tables.list.some(t => onServer(t, g)) ? tableChoices(tables, g, i.options?.getFocused?.() ?? "") : [];
       return i.respond(choices).catch(e => this.log.warn(`couldn't offer the tables: ${e.message}`));
     }
     if (!i.isChatInputCommand?.() || i.commandName !== "angel") return;
@@ -325,7 +326,7 @@ export class AngelBot {
     /* the table of the channel it was typed in; the live session's table when it is the same one. A channel not
        cached (a thread) is fetched, so a thread is still known by its parent (review 1 of 0.2.0) */
     /* looked up only where it matters: a server with more than one table (review 3) */
-    const shared = this.tables().list.filter(t => onServer(t, i.guild ?? { id: i.guildId })).length > 1;
+    const shared = this.tables().list.filter(t => !t.byName && onServer(t, i.guild ?? { id: i.guildId })).length > 1;
     const typedIn = i.channel ?? (shared ? await lookUp(i.client, i.channelId) : null) ?? { id: i.channelId, unknown: true };
     const wanted = sub === "join" ? i.options.getString("table") : null;
     const pick = wanted ? pickTable(this.tables(), i.guild ?? { id: i.guildId }, typedIn, { name: wanted })
@@ -419,7 +420,8 @@ export class AngelBot {
     if (!channel) return i.reply({ content: "Join a voice channel first, then use `/angel join`.", ...EPHEMERAL });
     /* a voice channel another table names is that table's game: not joined as this one (review 1 of 0.2.0) */
     const naming = namedBy(this.tables(), channel.guild ?? i.guild, channel);
-    if (naming.length && !naming.some(t => t.name === table.name)) return i.reply({ content: `That voice channel belongs to another table (${naming.map(t => t.name).join(", ")}). Type \`/angel join\` in that table's text channel.`, ...EPHEMERAL });
+    /* a table picked by name is the caller's own choice, made for a game played in another table's channels (review 17) */
+    if (!pick.byName && naming.length && !naming.some(t => t.name === table.name)) return i.reply({ content: `That voice channel belongs to another table (${naming.map(t => t.name).join(", ")}). Type \`/angel join\` in that table's text channel.`, ...EPHEMERAL });
     if (this.sessions.has(i.guildId)) return i.reply({ content: `I'm already listening in <#${this.sessions.get(i.guildId).voiceChannelId}>.`, ...EPHEMERAL });
     /* marked before the first await, so a second /angel join in the same moment can't make a second session */
     if (this.joining.has(i.guildId)) return i.reply({ content: "I'm already on my way in.", ...EPHEMERAL });

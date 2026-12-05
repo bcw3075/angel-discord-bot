@@ -159,7 +159,8 @@ function namesChannel(table, channel) {
 
 /* the tables that name this channel itself (for the voice channel at a join) */
 export function namedBy(tables, guild, channel) {
-  return tables.list.filter(t => onServer(t, guild) && namesChannel(t, channel));
+  /* a table used only by name claims no channel by default, so it never refuses the usual table's join (review 17) */
+  return tables.list.filter(t => !t.byName && onServer(t, guild) && namesChannel(t, channel));
 }
 
 /* The table for something typed in `channel` on `guild`: the one naming that channel; else the one table on that
@@ -170,7 +171,9 @@ export function pickTable(tables, guild, channel, { name = null } = {}) {
   const all = tables.list.filter(t => onServer(t, guild));
   if (name != null && String(name).trim()) {
     const want = String(name).trim().toLowerCase();
-    const named = all.find(t => !t.legacy && t.name.toLowerCase() === want);
+    const matches = all.filter(t => !t.legacy && t.name.toLowerCase() === want);
+    /* two folders differing only in case (possible off Windows): neither, rather than whichever sorts first (review 17) */
+    const named = matches.length === 1 ? matches[0] : matches.find(t => t.name === String(name).trim()) ?? null;
     return named ? { table: named, byName: true } : { table: null, why: "noSuch", asked: String(name).trim().slice(0, 60), names: all.filter(t => !t.legacy).map(t => t.name) };
   }
   const here = all.filter(t => !t.byName);
@@ -191,7 +194,8 @@ export function pickTable(tables, guild, channel, { name = null } = {}) {
    (Discord's limit), the server's usual tables first */
 export function tableChoices(tables, guild, typed = "") {
   const want = String(typed ?? "").trim().toLowerCase();
-  return tables.list.filter(t => !t.legacy && onServer(t, guild) && t.name.toLowerCase().includes(want))
+  /* Discord refuses the whole list over a value longer than the option allows (60) or a name over 100 (review 17) */
+  return tables.list.filter(t => !t.legacy && onServer(t, guild) && t.name.length <= 60 && t.name.toLowerCase().includes(want))
     .sort((a, b) => Number(a.byName) - Number(b.byName) || a.name.localeCompare(b.name))
     .slice(0, 25).map(t => ({ name: t.byName ? `${t.name} (picked by name)` : t.name, value: t.name }));
 }
