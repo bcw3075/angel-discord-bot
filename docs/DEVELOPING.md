@@ -10,19 +10,20 @@ code, comments, tests, fixtures or docs (the privacy scan checks against a priva
   `src/tts.mjs` (Deepgram), `src/wake.mjs` (was that for me?, and the checks while she waits at a busy table), `src/answer.mjs` (Claude + `src/aon.mjs`), `src/floor.mjs` (who is talking, from Discord's speaking signal, and the wait for a gap; 0.1.3).
 - `src/setup.mjs` and `src/check.mjs` are the owner's setup and check scripts.
 - `src/hearing.mjs` (0.2.0): the watch on whether she still hears the table; the session mends and the bot tells the owner.
+- `src/sitefeed.mjs` (0.2.1): the names said at a table sent live to its game's site (`docs/features/livenames.md`).
 - `src/tables.mjs` (0.2.0): the table folders (`tables/<name>/table.json` and that table's own files), picking the
   table from where a command is typed, and moving the files of before 0.2.0 into their table.
 - `test/*.test.mjs` run with `npm test` (Node's own test runner, no packages); `test/live/aon-live.mjs` is the live
   Archives of Nethys check (`npm run test:aon`).
 - On the owner's PC, beside the code and git-ignored: `config.json`, `data/` (transcripts, log, caches, opt-outs),
-  `tables/<name>/` (each table's `table.json`, `house-rules.md`, `keyterms.txt`, `speakers.json`), or, with no
+  `secrets/` (keys kept out of `config.json`), `tables/<name>/` (each table's `table.json`, `house-rules.md`, `keyterms.txt`, `speakers.json`), or, with no
   tables, those three files beside the code as before 0.2.0.
 
 ## Rules for the code
 - **Every outside part is passed in.** Discord's voice library (`lib` in `VoiceLink`), fetch (Claude, AoN, Deepgram),
   the session's services and the bot's `VoiceLinkClass` are parameters with real defaults, so the tests run the whole
   flow without Discord or keys. Keep it that way: new outside calls get the same treatment and a stand-in test.
-- **Secrets** are only in `config.json`; never print them. `log.mjs` blanks them out of every line.
+- **Secrets** are only in `config.json`, or each in its own file (the site key, `secrets\` beside the code); never print them. `log.mjs` blanks them out of every line.
 - **Every paid call reports its own cost** (the usage of that call), never as a change in a running total.
 - **Nothing the session does may crash the process**: stream errors are listened for, async handlers end in
   `.catch`, and a failed answer is an apology in the channel.
@@ -94,11 +95,12 @@ nothing from her: defaults fill the gap.
 | discord | `docs/features/discord.md` | src/bot.mjs, src/commands.mjs | 13 |
 | floor | `docs/features/floor.md` | src/floor.mjs | 2 |
 | hearing | `docs/features/hearing.md` | src/hearing.mjs | 22 |
-| messages | `docs/features/messages.md` | src/outbox.mjs, src/dm.mjs | 20 |
-| session | `docs/features/session.md` | src/session.mjs | 16 |
+| livenames | `docs/features/livenames.md` | src/sitefeed.mjs | 16 |
+| messages | `docs/features/messages.md` | src/outbox.mjs, src/dm.mjs | 23 |
+| session | `docs/features/session.md` | src/session.mjs | 17 |
 | setup | `docs/features/setup.md` | Install Angel.cmd, Test Angel.cmd, src/selftest.mjs, src/config.mjs, src/log.mjs, src/setup.mjs, src/check.mjs, src/services.mjs, src/main.mjs | 11 |
-| tables | `docs/features/tables.md` | src/tables.mjs | 18 |
-| transcript | `docs/features/transcript.md` | src/transcript.mjs | 3 |
+| tables | `docs/features/tables.md` | src/tables.mjs | 28 |
+| transcript | `docs/features/transcript.md` | src/transcript.mjs, src/tidy.mjs | 7 |
 | voice | `docs/features/voice.md` | src/voice.mjs, src/capture.mjs, src/audio.mjs | 8 |
-| wake | `docs/features/wake.md` | src/wake.mjs | 10 |
+| wake | `docs/features/wake.md` | src/wake.mjs | 11 |
 <!-- feature-index:end -->

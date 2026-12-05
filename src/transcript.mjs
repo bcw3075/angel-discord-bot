@@ -11,8 +11,10 @@ export const clock = ms => { const d = new Date(ms); return `${pad(d.getHours())
 export const folderName = ms => { const d = new Date(ms); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}_${pad(d.getHours())}${pad(d.getMinutes())}`; };
 
 export class Transcript {
-  constructor({ dir = null, startedAt = Date.now(), title = "Session" } = {}) {
+  constructor({ dir = null, startedAt = Date.now(), title = "Session", onLine = null } = {}) {
     this.lines = [];
+    /* told of each line as it is added (0.2.1: the live names sent to a table's site); never allowed to stop the add */
+    this.onLine = typeof onLine === "function" ? onLine : null;
     this.startedAt = startedAt;
     this.dir = dir;
     if (dir) {
@@ -39,6 +41,7 @@ export class Transcript {
         fs.appendFileSync(this.jsonl, JSON.stringify(line) + "\n");
       } catch { /* the transcript file is a convenience; the session goes on */ }
     }
+    if (this.onLine) { try { this.onLine(line); } catch { /* the listener's own problem */ } }
     return line;
   }
 

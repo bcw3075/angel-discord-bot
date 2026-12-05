@@ -226,7 +226,7 @@ function interaction(w, sub, channel, { user = "p1", strings = {} } = {}) {
   return i;
 }
 
-function makeBot(tablesDir, { owner = "gm", dmFails = false } = {}) {
+function makeBot(tablesDir, { owner = "gm", dmFails = false, fetchImpl = undefined, readFile = undefined } = {}) {
   const dataDir = tmp(), answers = [], sttTerms = [];
   const services = {
     keytermCount: 1,
@@ -235,7 +235,7 @@ function makeBot(tablesDir, { owner = "gm", dmFails = false } = {}) {
     tts: async () => [], gate: async () => ({ toAngel: false }), hold: async () => ({ kind: "none" }), readyLine: async () => ({ text: "Ready." }),
     answer: async q => { answers.push(q); return { say: `Answer: ${q.question}`, sources: [], dollars: 0.01 }; },
   };
-  const bot = new AngelBot({ cfg: { ...DEFAULTS, ackPhrase: "", guildId: "999" }, log: quiet, services, dataDir, speakersFile: path.join(dataDir, "speakers.json"), tablesDir, VoiceLinkClass: FakeVoiceLink });
+  const bot = new AngelBot({ cfg: { ...DEFAULTS, ackPhrase: "", guildId: "999" }, log: quiet, services, dataDir, speakersFile: path.join(dataDir, "speakers.json"), tablesDir, VoiceLinkClass: FakeVoiceLink, ...(fetchImpl ? { fetchImpl } : {}), ...(readFile ? { readFile } : {}) });
   /* the bot's owner: by default the made-up servers' owner, so their costs are posted as before */
   const dms = [];
   const ownerUser = { id: owner, username: "owner", send: async m => { if (dmFails) throw new Error("Cannot send messages to this user"); dms.push(m.content ?? m); return { id: "dm1" }; } };
@@ -583,4 +583,127 @@ test("(tb-23) review 13: the legacy table posts money only where guildId names i
   const st = interaction(w, "status", w.general, { user: "p1" });
   await lost.bot.onInteraction(st);
   assert.doesNotMatch(st.replies[0].content, /\$/);
+});
+
+const SITE_GAME = "11111111-2222-3333-4444-555555555555";
+const SITE_KEY = "Q".repeat(20) + "0123456789abcdefghijklmnopqrst";
+
+test("(tb-24) a table's site block: read when whole; a wrong game id, address or missing public key leaves it off with why", () => {
+  const root = tmp();
+  const ok = readTable(makeTable(root, "a", { server: "111", game: "Another Game", site: { game: SITE_GAME.toUpperCase(), url: "https://site.invalid", apikey: "pub" } }));
+  assert.equal(ok.site.game, SITE_GAME);
+  assert.equal(ok.site.url, "https://site.invalid");
+  assert.match(ok.site.keyFile, /secrets[\\/]angel-site-key\.txt$/);
+  assert.match(describeTable(ok), /names sent live to its site/);
+  const own = readTable(makeTable(root, "own", { server: "111", site: { game: SITE_GAME, url: "https://site.invalid", apikey: "pub", keyFile: path.join(root, "k.txt") } }));
+  assert.equal(own.site.keyFile, path.join(root, "k.txt"));
+  const rel = readTable(makeTable(root, "rel", { server: "111", site: { game: SITE_GAME, url: "https://site.invalid", apikey: "pub", keyFile: "keys/k.txt" } }));
+  assert.ok(path.isAbsolute(rel.site.keyFile) && rel.site.keyFile.endsWith(path.join("keys", "k.txt")), "a relative key file is beside the code, not wherever she was started from");
+  for (const [name, site, why] of [
+    ["b", { game: "Moonhollow", url: "https://site.invalid", apikey: "pub" }, /needs "game"/],
+    ["c", { game: SITE_GAME, url: "http://site.invalid", apikey: "pub" }, /needs "url"/],
+    ["d", { game: SITE_GAME, url: "https://site.invalid" }, /needs "apikey"/],
+    ["e", "yes", /should be/],
+  ]) {
+    const problems = [];
+    const t = readTable(makeTable(root, name, { server: "111", site }), problems);
+    assert.equal(t.site, null, name);
+    assert.match(problems[0], why, name);
+  }
+  assert.equal(readTable(makeTable(root, "f", { server: "111" })).site, null, "no block, nothing sent");
+});
+
+test("(tb-25) at a site table the table's lines go to the site every few seconds, Angel's never, and the end clears them; another table sends nothing", async () => {
+  const root = tmp();
+  makeTable(root, "dh", { server: "111", channels: ["listen-test"], game: "Another Game", answers: false, site: { game: SITE_GAME, url: "https://site.invalid", apikey: "pub", keyFile: "keyfile" } });
+  makeTable(root, "main", { server: "111", game: "pf2e", answers: true });
+  const calls = [];
+  const fetchImpl = async (url, o) => { calls.push({ name: url.split("/").at(-1), body: JSON.parse(o.body) }); return { status: 200, ok: true, json: async () => ({ on: true, changed: 1 }) }; };
+  const w = world(), { bot } = makeBot(root, { fetchImpl, readFile: f => (path.basename(f) === "keyfile" ? SITE_KEY : "") });
+  await bot.onInteraction(interaction(w, "join", w.listen));
+  const live = bot.sessions.get("111");
+  assert.ok(live.feed, "the feed is made for this table");
+  await bot.onMessage({ author: { id: "p1", bot: false }, guild: w.guild, channel: w.listen, channelId: "c2", content: "We ride for the old mill", reply: async () => {} });
+  live.session.transcript.add({ speaker: "Angel", role: "angel", kind: "angel", text: "an answer of hers" });
+  await live.feed.tick();
+  assert.deepEqual(calls, [{ name: "journal_heard", body: { in_key: SITE_KEY, in_game: SITE_GAME, in_text: "We ride for the old mill" } }]);
+  await bot.end("111", "test");
+  for (let n = 0; n < 20 && calls.length < 2; n++) await sleep(5);
+  assert.deepEqual(calls.at(-1), { name: "journal_heard_end", body: { in_key: SITE_KEY, in_game: SITE_GAME } });
+  /* the Pathfinder-like table on the same server: no feed at all */
+  calls.length = 0;
+  await bot.onInteraction(interaction(w, "join", w.general));
+  assert.equal(bot.sessions.get("111").feed, null);
+  await bot.onMessage({ author: { id: "p1", bot: false }, guild: w.guild, channel: w.general, channelId: "c1", content: "the old mill again", reply: async () => ({ edit: async () => {} }) });
+  await bot.end("111", "test");
+  await sleep(20);
+  assert.equal(calls.length, 0);
+});
+
+test("(tb-26) a site table whose key file is missing still joins and transcribes; nothing is sent", async () => {
+  const root = tmp();
+  makeTable(root, "dh", { server: "111", game: "Another Game", answers: false, site: { game: SITE_GAME, url: "https://site.invalid", apikey: "pub", keyFile: "nofile" } });
+  const calls = [];
+  const w = world(), { bot } = makeBot(root, { fetchImpl: async u => { calls.push(u); return { status: 200, ok: true, json: async () => ({}) }; }, readFile: () => { throw new Error("ENOENT"); } });
+  await bot.onInteraction(interaction(w, "join", w.listen));
+  const live = bot.sessions.get("111");
+  assert.equal(live.feed, null);
+  assert.ok(live.session);
+  await bot.end("111", "test");
+  assert.equal(calls.length, 0);
+});
+
+test("(tb-27) review 15: a quick rejoin waits for the last session's clear before sending; shutting down waits for the clear", async () => {
+  const root = tmp();
+  makeTable(root, "dh", { server: "111", game: "Another Game", answers: false, site: { game: SITE_GAME, url: "https://site.invalid", apikey: "pub", keyFile: "keyfile" } });
+  const calls = [];
+  let release;
+  const slowEnd = new Promise(r => { release = r; });
+  const fetchImpl = async (url, o) => {
+    const name = url.split("/").at(-1);
+    calls.push(name);
+    const ends = calls.filter(c => c === name).length;
+    if (name === "journal_heard_end" && ends === 1) await slowEnd;
+    if (name === "journal_heard_end" && ends === 2) { await sleep(50); calls.push("cleared"); }
+    return { status: 200, ok: true, json: async () => ({ on: true }) };
+  };
+  const w = world(), { bot } = makeBot(root, { fetchImpl, readFile: () => SITE_KEY });
+  await bot.onInteraction(interaction(w, "join", w.listen));
+  await bot.end("111", "test");
+  await bot.onInteraction(interaction(w, "join", w.listen));
+  const live = bot.sessions.get("111");
+  live.session.transcript.add({ speaker: "Sam", text: "the new session's names" });
+  await live.feed.tick();
+  assert.ok(!calls.includes("journal_heard"), "nothing sent before the old clear is done");
+  release();
+  for (let n = 0; n < 20 && bot.feedEnds.size; n++) await sleep(5);
+  await live.feed.tick();
+  assert.equal(calls.at(-1), "journal_heard");
+  const stopping = bot.stop();
+  await stopping;
+  assert.equal(calls.at(-1), "cleared", "the clear finished before stop() returned");
+});
+
+test("(tb-28) review 16: an old session's clear finishing late never removes a newer session's pending clear", async () => {
+  const root = tmp();
+  makeTable(root, "dh", { server: "111", game: "Another Game", answers: false, site: { game: SITE_GAME, url: "https://site.invalid", apikey: "pub", keyFile: "keyfile" } });
+  const releases = [];
+  const fetchImpl = async url => {
+    if (url.endsWith("journal_heard_end")) await new Promise(r => releases.push(r));
+    return { status: 200, ok: true, json: async () => ({ on: true }) };
+  };
+  const w = world(), { bot } = makeBot(root, { fetchImpl, readFile: () => SITE_KEY });
+  await bot.onInteraction(interaction(w, "join", w.listen));
+  await bot.end("111", "a");
+  for (let n = 0; n < 20 && releases.length < 1; n++) await sleep(5);
+  await bot.onInteraction(interaction(w, "join", w.listen));
+  await bot.end("111", "b");
+  const second = bot.feedEnds.get(SITE_GAME);
+  releases[0]();
+  await sleep(20);
+  assert.equal(bot.feedEnds.get(SITE_GAME), second, "B's clear is still waited for");
+  for (let n = 0; n < 20 && releases.length < 2; n++) await sleep(5);
+  releases[1]();
+  for (let n = 0; n < 20 && bot.feedEnds.size; n++) await sleep(5);
+  assert.equal(bot.feedEnds.size, 0);
 });

@@ -12,6 +12,11 @@ export function initLog(cfg, dir = DATA_DIR) {
   file = path.join(dir, "angel.log");
 }
 
+/* a secret read from its own file (the site key): blanked like config.json's */
+export function addSecret(value) {
+  if (typeof value === "string" && value.length >= 8 && !secrets.includes(value)) secrets.push(value);
+}
+
 export function redact(text) {
   let out = String(text);
   for (const s of secrets) out = out.split(s).join("[hidden]");
