@@ -737,6 +737,7 @@ test("(tb-29) a byName table is never the usual one; picked by name only on its 
   assert.deepEqual(tableChoices(t, guildA, "GU").map(c => c.value), ["guest"]);
   assert.deepEqual(tableChoices(t, guildB, "").map(c => c.value), ["elsewhere"], "each server sees only its own");
   assert.match(describeTable(t.list.find(x => x.name === "guest")), /only when picked by name/);
+  assert.equal(answeringTable(t).table?.name, "main", "Test Angel.cmd uses the usual answering table, not a byName one");
 });
 
 test("(tb-30) /angel join table:guest uses that table's GM, rules and folder; leave, stop and typed questions in its channel stay with it", async () => {

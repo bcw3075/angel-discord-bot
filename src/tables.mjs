@@ -235,7 +235,9 @@ export function moveOldFiles({ tables, guildId = "", root = ROOT, log }) {
 
 /* The table Test Angel.cmd and npm run ask answer for: the one that answers (they read its house rules) */
 export function answeringTable(tables) {
-  const answering = tables.list.filter(t => t.answers);
+  /* a table used only by name is never the one the self-test means (found by the first Test Angel.cmd run with one,
+     2026-12-05: "2 tables answer") */
+  const answering = tables.list.filter(t => t.answers && !t.byName);
   if (answering.length === 1) return { table: answering[0] };
   return { table: null, why: answering.length ? `${answering.length} tables answer (${answering.map(t => t.name).join(", ")})` : "no table answers" };
 }
