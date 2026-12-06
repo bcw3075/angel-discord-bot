@@ -519,6 +519,7 @@ export class AngelBot {
           keytermCount: terms ? terms.length : this.services.keytermCount,
           dailyOver: () => this.dailyOver(),
           listenOnly: !table.answers,
+          shared: table.shared ?? {},
           alert,
           transcript: new Transcript({ dir: cfg.saveTranscript ? path.join(sessionsDir, folderName(startedAt)) : null, startedAt, title: channel.guild.name, onLine: feed ? line => feed.push(line) : null }),
         });

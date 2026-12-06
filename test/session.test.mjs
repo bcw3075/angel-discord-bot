@@ -3,7 +3,7 @@
 import { test, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
-import { Session, echoOf, ACKS, summaryText } from "../src/session.mjs";
+import { Session, echoOf, ACKS, summaryText, cueName } from "../src/session.mjs";
 import { DEFAULTS } from "../src/config.mjs";
 import { tonePackets, sleep } from "./helpers.mjs";
 
@@ -20,7 +20,7 @@ class FakeVoice extends EventEmitter {
 const made = [];
 afterEach(() => { for (const x of made.splice(0)) { try { x.end(); } catch { /* already ended */ } } });
 
-function setup({ heard = [], gate = () => ({ toAngel: true, complete: true, stop: false, question: "" }), cfg = {} } = {}) {
+function setup({ heard = [], gate = () => ({ toAngel: true, complete: true, stop: false, question: "" }), cfg = {}, extra = {} } = {}) {
   const voice = new FakeVoice();
   const posted = [];
   const post = { send: async text => { const m = { text, edits: [], edit: async t => { m.edits.push(t); } }; posted.push(m); return m; } };
@@ -34,6 +34,7 @@ function setup({ heard = [], gate = () => ({ toAngel: true, complete: true, stop
     answer: async q => { asked.push(q); return { say: `Answer to: ${q.question}`, sources: [{ name: "Grabbed", url: "https://2e.aonprd.com/Conditions.aspx?ID=77" }], dollars: 0.02 }; },
     speakerOf: id => ({ name: id === "gm" ? "Dana" : "Mira", role: id === "gm" ? "GM" : "player" }),
     log: { info() {}, warn() {}, error() {}, debug() {} },
+    ...extra,
   });
   made.push(s);
   return { s, voice, posted, gates, asked };
@@ -1132,4 +1133,106 @@ test("after she rejoins for going deaf, the table is told in writing and briefly
   s.end?.("test");
   await s.rejoined();
   assert.equal(voice.spoken.length, before + 1, "nothing once the session has ended");
+});
+
+/* (sh-3) an account two people sometimes share (made-up names; this repo is public) */
+function sharedSetup(replies) {
+  const { s, voice } = setup({ extra: { listenOnly: true, shared: { p1: ["Sam", "Lee"] } } });
+  const asked = [];
+  s.speakerOf = id => ({ name: id === "gm" ? "Dana" : "Acct", role: id === "gm" ? "GM" : "player" });
+  s.stt = async (wav, o = {}) => { asked.push(o); return replies.shift(); };
+  return { s, voice, asked };
+}
+const one = (text, secs = 1) => ({ text, seconds: secs, turns: [{ voice: 0, text, start: 0, end: secs }] });
+
+test("(sh-3) a shared account: \"This is <name>\" names the voice, and the name holds for that voice for a while", async () => {
+  const { s, voice, asked } = sharedSetup([one("This is Sam. I attack."), one("And I roll a twelve."), one("Hmm."), one("What did Dana say?")]);
+  await s.start();
+  const t0 = Date.now();
+  voice.emit("speech", { userId: "p1", packets: tonePackets(1), startedAt: t0 });
+  await settle();
+  voice.emit("speech", { userId: "p1", packets: tonePackets(1), startedAt: t0 + 5000 });
+  await settle();
+  voice.emit("speech", { userId: "gm", packets: tonePackets(1), startedAt: t0 + 7000 });
+  await settle();
+  /* long after: no longer known */
+  voice.emit("speech", { userId: "p1", packets: tonePackets(1), startedAt: t0 + 60000 });
+  await settle();
+  const lines = s.transcript.lines.map(l => [l.speaker, l.text]);
+  assert.deepEqual(lines.filter(l => l[0] !== "Dana"), [["Sam (on Acct)", "This is Sam. I attack."], ["Sam (on Acct)", "And I roll a twelve."], ["Acct", "What did Dana say?"]]);
+  assert.equal(asked[0].diarize, true, "the voices are asked for on the shared account");
+  assert.equal(asked[2].diarize, undefined, "not for anyone else");
+  assert.ok(asked[0].names.includes("Sam") && asked[0].names.includes("Lee"), "both names go to the transcriber");
+});
+
+test("(sh-4) two voices in one piece: separate lines; one named names the other too; none named, nobody is assumed", async () => {
+  const { s, voice } = sharedSetup([
+    { text: "Wait. It's Lee, hold on.", seconds: 3, turns: [{ voice: 0, text: "Wait, wait a second.", start: 0, end: 1.6 }, { voice: 1, text: "It's Lee, hold on.", start: 1.8, end: 2.5 }] },
+    one("Go on."),
+    { text: "Yes. No.", seconds: 2, turns: [{ voice: 0, text: "Yes.", start: 0, end: 0.4 }, { voice: 1, text: "No.", start: 1, end: 1.4 }] },
+    one("Okay then."),
+  ]);
+  await s.start();
+  const t0 = Date.now();
+  for (const [i, at] of [0, 4000, 8000, 11000].entries()) { voice.emit("speech", { userId: "p1", packets: tonePackets(1 + (i === 0 ? 2 : 0)), startedAt: t0 + at }); await settle(); }
+  assert.deepEqual(s.transcript.lines.map(l => [l.speaker, l.text]), [
+    ["Sam (on Acct)", "Wait, wait a second."], ["Lee (on Acct)", "It's Lee, hold on."],
+    ["Lee (on Acct)", "Go on."],
+    ["Acct", "Yes."], ["Acct", "No."],
+    ["Acct", "Okay then."],
+  ]);
+  const l = s.transcript.lines[1];
+  assert.equal(l.at, t0 + 1800);
+  assert.equal(l.end, t0 + 2500);
+});
+
+test("(sh-5) the cue is found only at the start of what a voice said, without accents or case mattering", () => {
+  const names = ["André", "Tom"];
+  assert.equal(cueName("This is Tom again.", names), "Tom");
+  assert.equal(cueName("So this is Tom, I think", names), "Tom");
+  assert.equal(cueName("Okay. It's andre speaking", names), "André");
+  assert.equal(cueName("Alright. That's me, Tom.", names), "Tom");
+  assert.equal(cueName("Tom here.", names), "Tom");
+  assert.equal(cueName("This is Tom's turn.", names), null);
+  assert.equal(cueName("this is tommy", names), null);
+  assert.equal(cueName("I think this is Tom", names), null);
+  assert.equal(cueName("We met Tom here yesterday", names), null);
+  assert.equal(cueName("Tom, here's the potion.", names), null);
+  assert.equal(cueName("It’s Tom.", names), "Tom");
+  assert.equal(cueName("This is Mary-Jo.", ["Mary-Jo", "Tom"]), "Mary-Jo");
+});
+
+test("(sh-6) a cue holds 20 s from when it was said, not from each line after it; a short second voice isn't taken for the other person", async () => {
+  const { s, voice } = sharedSetup([
+    one("This is Sam."), one("Line two."), one("Line three."), one("Line four."),
+    { text: "This is Sam. Yes.", seconds: 2, turns: [{ voice: 0, text: "This is Sam.", start: 0, end: 0.8 }, { voice: 1, text: "Yes.", start: 0.9, end: 1.2 }] },
+  ]);
+  await s.start();
+  const t0 = Date.now();
+  for (const at of [0, 8000, 16000, 24000, 60000]) { voice.emit("speech", { userId: "p1", packets: tonePackets(1), startedAt: t0 + at }); await settle(); }
+  assert.deepEqual(s.transcript.lines.map(l => l.speaker), ["Sam (on Acct)", "Sam (on Acct)", "Sam (on Acct)", "Acct", "Sam (on Acct)", "Acct"]);
+});
+
+test("(sh-7) a shared account's pieces are named in the order said, even when a later one is transcribed first", async () => {
+  const { s, voice } = setup({ extra: { listenOnly: true, shared: { p1: ["Sam", "Lee"] } } });
+  s.speakerOf = () => ({ name: "Acct", role: "player" });
+  const replies = [{ delay: 40, r: one("This is Lee.") }, { delay: 0, r: one("And again.") }];
+  s.stt = async () => { const { delay, r } = replies.shift(); await sleep(delay); return r; };
+  await s.start();
+  const t0 = Date.now();
+  voice.emit("speech", { userId: "p1", packets: tonePackets(1), startedAt: t0 });
+  voice.emit("speech", { userId: "p1", packets: tonePackets(1), startedAt: t0 + 3000 });
+  await sleep(120); await settle();
+  assert.deepEqual(s.transcript.lines.map(l => [l.speaker, l.text]), [["Lee (on Acct)", "This is Lee."], ["Lee (on Acct)", "And again."]]);
+});
+
+test("(sh-8) where she answers, a shared account is heard as one person as before", async () => {
+  const { s, voice } = setup({ heard: ["This is Sam, just talking."], extra: { shared: { p1: ["Sam", "Lee"] } } });
+  let asked = null;
+  const stt = s.stt; s.stt = async (w, o = {}) => { asked = o; return stt(w, o); };
+  await s.start();
+  voice.emit("speech", { userId: "p1", packets: tonePackets(1), startedAt: Date.now() });
+  await settle();
+  assert.equal(asked.diarize, undefined);
+  assert.deepEqual(s.transcript.lines.map(l => l.speaker), ["Mira"]);
 });

@@ -31,7 +31,7 @@ export function buildServices(cfg, { fetchImpl = fetch, dataDir = DATA_DIR } = {
     claude, aon,
     keytermCount: keyterms.length,
     keytermsOf: table => (table?.files ? readKeyterms(table.files.keyterms) : keyterms),
-    stt: (wav, { names = [], terms = keyterms } = {}) => transcribe(wav, { apiKey: cfg.deepgramApiKey, model: cfg.sttModel, keyterms: withNames(terms, names), fetchImpl }),
+    stt: (wav, { names = [], terms = keyterms, diarize = false } = {}) => transcribe(wav, { apiKey: cfg.deepgramApiKey, model: cfg.sttModel, keyterms: withNames(terms, names), diarize, fetchImpl }),
     tts: async text => {
       const clips = [];
       for (const piece of chunkText(text)) clips.push(await synthesize(piece, { apiKey: cfg.deepgramApiKey, voice: cfg.ttsVoice, format: "ogg", fetchImpl }));

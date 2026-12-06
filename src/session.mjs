@@ -29,19 +29,22 @@ const DROPPED = Symbol("dropped");
 export const LISTEN_ONLY_REPLY = "I'm only listening at this table, so I don't answer questions here. I'm keeping the transcript.";
 
 export class Session {
-  constructor({ cfg, voice, post, stt, tts, gate, answer, speakerOf, hold = null, readyLine = null, transcript = new Transcript(), keytermCount = 1, log, now = Date.now, newDecoder = createDecoder, dailyOver = () => false, listenOnly = false, showCosts = true, alert = null, hearing = {}, clock = t => new Date(t).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) }) {
+  constructor({ cfg, voice, post, stt, tts, gate, answer, speakerOf, hold = null, readyLine = null, transcript = new Transcript(), keytermCount = 1, log, now = Date.now, newDecoder = createDecoder, dailyOver = () => false, listenOnly = false, showCosts = true, shared = {}, alert = null, hearing = {}, clock = t => new Date(t).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) }) {
     Object.assign(this, { cfg, voice, post, stt, tts, gate, answer, speakerOf, hold, readyLine, transcript, keytermCount, log, now, newDecoder, dailyOver, alert, clock });
     /* a table where she only listens (0.2.0, d-10): every piece is transcribed into the transcript and nothing else
        happens: no "was that for me?" check, no answer, no lookups, never a word aloud */
     this.listenOnly = listenOnly === true;
     /* on a server that isn't the owner's, no dollar figure in anything she posts (Rhea, 2026-11-28) */
     this.showCosts = showCosts !== false;
+    /* accounts people sometimes share: userId → { names, current, lastAt } (Rhea, 2026-12-05) */
+    this.shared = new Map(Object.entries(shared ?? {}).filter(([, n]) => Array.isArray(n) && n.length >= 2).map(([id, names]) => [id, { names, current: null, cuedAt: -Infinity, order: Promise.resolve() }]));
     this.startedAt = now();
     this.decoders = new Map();
     this.pending = new Map();   /* userId → { text, at, timer }: "Angel?" with the question still to come */
     this.checking = new Map();  /* userId → lines said while the check on their last line is still running */
     this.costs = { claude: 0, stt: 0, tts: 0 };
     this.names = new Set(); /* who has spoken this session, for the transcriber */
+    for (const { names } of this.shared.values()) for (const n of names) this.names.add(n);
     this.ownRecent = []; /* her quick reactions and "I'm ready" lines as they are spoken, for the echo test (review 20) */
     this.counts = { pieces: 0, skipped: 0, questions: 0, gateChecks: 0, merged: 0, held: 0, letGo: 0 };
     /* each speaker's pieces, kept and skipped by reason, for the line written to the log at the end (Rhea, 2026-11-30,
@@ -399,12 +402,63 @@ export class Session {
     this.counts.pieces++;
     const speaking = this.speakerOf(userId)?.name;
     if (speaking && speaking !== "Someone") this.names.add(speaking);
-    const heard = await this.transcribe(piece.wav, { names: [...this.names] });
+    const share = this.shared.get(userId);
+    const hearing = this.transcribe(piece.wav, share ? { names: [...this.names], diarize: true } : { names: [...this.names] });
+    if (share) {
+      /* the account's pieces are named in the order they were said, so who spoke last is never taken backwards */
+      const turn = share.order.then(async () => {
+        const heard = await hearing;
+        this.costs.stt += this.sttCost(heard.seconds || piece.durationMs / 1000);
+        if (!heard.text || this.ended) return;
+        const who = this.speakerOf(userId);
+        for (const t of this.sharedLines(share, who.name, heard, startedAt, piece.durationMs))
+          this.transcript.add({ at: t.at, end: t.end, userId, speaker: t.speaker, role: who.role, text: t.text, kind: "voice" });
+        this.hearing.line();
+      });
+      share.order = turn.catch(() => {});
+      return turn;
+    }
+    const heard = await hearing;
     this.costs.stt += this.sttCost(heard.seconds || piece.durationMs / 1000);
     if (!heard.text || this.ended) return;
     const who = this.speakerOf(userId);
     this.transcript.add({ at: startedAt, end: startedAt + piece.durationMs, userId, speaker: who.name, role: who.role, text: heard.text, kind: "voice" });
     this.hearing.line();
+  }
+
+  /* A piece from an account people sometimes share, as lines with the person named where it can be told:
+     - "This is <name>" (or "it's <name>") in a voice's words names that voice; with two names and two voices, the
+       other voice is the other person, if it said 1.5 s or more (a short one is often the same person split by mistake);
+     - one voice and no cue: the person last named on this account, within `sharedHoldMs` (20 s) of the cue that named
+       them (a line named this way doesn't extend it, so a name can't run on while the other person takes the mic);
+     - two voices and no cue: each its own line under the account's name, and who is talking is no longer known.
+     The transcriber's voice numbers hold only within one piece, so nothing is carried from them. */
+  sharedLines(share, account, heard, startedAt, durationMs) {
+    const turns = heard.turns?.length ? heard.turns : [{ voice: 0, text: heard.text, start: 0, end: durationMs / 1000 }];
+    const voices = [...new Set(turns.map(t => t.voice))];
+    const cued = new Map(); /* voice → name */
+    for (const t of turns) { const n = cueName(t.text, share.names); if (n && !cued.has(t.voice)) cued.set(t.voice, n); }
+    if (voices.length === 2 && cued.size === 1 && share.names.length === 2) {
+      const [v, n] = [...cued][0];
+      const other = voices.find(x => x !== v), otherName = share.names.find(x => x !== n);
+      const said = turns.filter(t => t.voice === other).reduce((a, t) => a + Math.max(0, t.end - t.start), 0);
+      if (said >= 1.5) cued.set(other, otherName);
+    }
+    const holdMs = this.cfg.sharedHoldMs ?? 20000;
+    const label = n => (n ? (n === account ? n : `${n} (on ${account})`) : account);
+    const out = [];
+    for (const t of turns) {
+      const at = startedAt + Math.round(t.start * 1000), end = Math.max(at, startedAt + Math.round(t.end * 1000));
+      let n = cued.get(t.voice) ?? null;
+      if (!n && voices.length === 1 && share.current && at - share.cuedAt <= holdMs) n = share.current;
+      out.push({ at, end, speaker: label(n), text: t.text, name: n, cued: cued.has(t.voice) });
+    }
+    /* who is talking now: the last voice's person, with the time of the cue that named them; a named voice in this
+       piece restarts the 20 s; two voices with nobody named, or a hold run out, leaves it unknown */
+    const last = out[out.length - 1];
+    if (last.cued) { share.current = last.name; share.cuedAt = last.end; }
+    else if (!last.name) { share.current = null; share.cuedAt = -Infinity; }
+    return out;
   }
 
   /* runs once this speaker's earlier pieces have been taken, so a release can't overtake a piece still being heard */
@@ -1380,6 +1434,27 @@ export class Session {
     if (report) this.log?.info?.(`pieces by speaker: ${report}`);
     return this.status();
   }
+}
+
+/* "This is Sam", "it's Sam", "Sam here" at the start of what one voice said: the name, if it is one of `names`.
+   Accents, case and curly apostrophes don't count ("Andre" is "André"). Only the first 120 characters are looked at,
+   with simple linear replaces and string checks (nothing that can backtrack). */
+export function cueName(text, names) {
+  const clean = s => String(s ?? "").slice(0, 120).normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase()
+    .replace(/[\u2018\u2019]/g, "'").replace(/[^a-z0-9' ]+/g, " ").replace(/ +/g, " ").trim();
+  const head = clean(text).slice(0, 80);
+  for (const name of names) {
+    const n = clean(name);
+    if (!n) continue;
+    for (const lead of ["this is ", "it's ", "it is ", "its ", "that's me ", "it's me "]) {
+      if (head.startsWith(lead + n) && /^(?: |$)/.test(head.slice(lead.length + n.length, lead.length + n.length + 1))) return name;
+      /* "So this is Sam", "Okay, it's Sam": one short word before it */
+      const i = head.indexOf(" " + lead + n);
+      if (i > 0 && i <= 12 && !head.slice(0, i).includes(" ") && /^(?: |$)/.test(head.slice(i + 1 + lead.length + n.length, i + 2 + lead.length + n.length))) return name;
+    }
+    if (head.startsWith(n + " here") && /^(?: |$)/.test(head.slice(n.length + 5, n.length + 6))) return name;
+  }
+  return null;
 }
 
 /* `cost: false` leaves the money out: the line posted on a server that isn't the owner's, whose cost goes to the owner

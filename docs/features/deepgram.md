@@ -16,6 +16,7 @@ Deepgram: turning each piece of speech into text, and Angel's voice; making answ
 - **She speaks the whole answer** (the owner, 2026-11-12, d-1: "explain the answer in full in voice as well"), so the spoken copy is the full text minus links and symbols.
 
 ## How it works
+- `transcribe(..., { diarize: true })` (2026-12-05, for an account people share; see `tables`): `diarize=true` is sent and the words come back as `turns` (`turnsOf`), one per run of the same voice number, with start and end seconds. The voice numbers hold only within that piece. Included in the recorded-audio price (Deepgram's pricing page, read 2026-12-05).
 - `transcribe(wav)`: POST to `/v1/listen` with `model` nova-3, `language` en, `smart_format`, `punctuate` and one `keyterm` per name, header `Authorization: Token <key>`; returns the text, its confidence and the billed seconds.
 - `synthesize(text, { format })`: POST to `/v1/speak` with `model` (the voice), `encoding` opus and `container` ogg (or `mp3`, or 16 kHz `linear16` WAV for the check), body `{ "text": … }`.
 - `chunkText` splits at sentence ends, then commas, then spaces, at most `TTS_MAX_CHARS` (1,800) a piece; the pieces play one after another.

@@ -79,8 +79,25 @@ export function readTable(dir, problems = []) {
     else if (!apikey) bad(`needs "apikey", the site's public key`);
     else site = { game: gameId.toLowerCase(), url, apikey, keyFile: s.keyFile ? path.resolve(ROOT, String(s.keyFile).trim()) : path.join(ROOT, "secrets", SITE_KEY_FILE) };
   }
+  /* accounts two or more people sometimes share (Rhea, 2026-12-05): { "<Discord user id>": ["Name", "Name"] }.
+     Where she only listens, the voices on that account are told apart and named from "This is <name>". */
+  const shared = {};
+  if (raw.shared !== undefined && raw.shared !== null) {
+    const bad = why => problems.push(`tables/${name}/${TABLE_FILE}: "shared" ${why}, so it is left out`);
+    if (typeof raw.shared !== "object" || Array.isArray(raw.shared)) bad(`should be { "<Discord user id>": ["Name", "Name"] }`);
+    else for (const [id, names] of Object.entries(raw.shared)) {
+      const seen = new Set();
+      const list = (Array.isArray(names) ? names : []).map(n => String(n ?? "").trim()).filter(n => n && !seen.has(n.toLowerCase()) && seen.add(n.toLowerCase()));
+      if (!/^\d{5,25}$/.test(id)) bad(`has ${JSON.stringify(id)}, which isn't a Discord user id`);
+      else if (list.length < 2) bad(`for ${id} needs two or more names`);
+      else {
+        if (list.length > 6) bad(`for ${id} has ${list.length} names; only the first 6 are used`);
+        shared[id] = list.slice(0, 6);
+      }
+    }
+  }
   return {
-    name, dir, server, channels, game, answers, keptBy, costs, site, byName,
+    name, dir, server, channels, game, answers, keptBy, costs, site, byName, shared,
     files: Object.fromEntries(Object.entries(FILE_NAMES).map(([k, f]) => [k, path.join(dir, f)])),
   };
 }
