@@ -26,6 +26,15 @@ export function mentionsAngel(text) {
   return NAME_RE.test(String(text));
 }
 
+/* A stop word alone, with no name (q-4, Rhea 2026-11-22: "Anyone's bare stop"): "Stop.", "Okay, stop", "Stop, stop",
+   "That's enough." Counts only for a line begun while she is speaking (the caller checks), since "stop" is common
+   table talk. Not "never mind": that is said to the table too often. */
+const BARE_STOP = /^[\s"'“]*(?:(?:ok(?:ay)?|oh|no|hey|alright|all right)[\s,.!-]+)?(?:stop|enough|that'?s enough|hush|shush|shut up|be quiet|quiet)(?:[\s,.!-]+(?:stop|please|now|thanks|thank you))*[\s,.!"'”]*$/i;
+export function isBareStop(text) {
+  const t = String(text ?? "");
+  return t.length <= 40 && BARE_STOP.test(t);
+}
+
 /* "Angel, stop" and friends: acted on at once, without the model check. */
 export function isStopRequest(text) {
   const t = String(text).trim();
@@ -70,6 +79,7 @@ Reply with JSON only, no other text:
    plainly for someone else (2026-11-14: the general check twice judged "Okay. What about stacking?" not for her). */
 export const FOLLOWUP_SYSTEM = `You watch the transcript of a tabletop game played over voice chat. The table has an AI assistant called Angel who answers rules questions. She has JUST answered the person who said the LAST line.
 Decide whether the LAST line is for Angel: a follow-up, a reaction, or another question for her. Lean to yes: people often follow up without saying her name ("Okay. What about stacking?", "And with a buckler?", "Can you access my notes?").
+When a note says others at the table have spoken since her answer, lean the other way: the talk may have moved on to them. Then say yes only when the line plainly follows up on her answer or asks her something; a line that thinks aloud, talks with them or to the table is not for her (live 2026-12-05: "So it must have its own way of being removed... That probably states what drops it", said to the table while another player was explaining, was taken as for her and she cut into the game).
 Say no only when the line is plainly for someone else (the table or another player: narration, "roll initiative", "your turn, Sam", a player's name) or is nothing but an acknowledgement ("okay", "thanks", "got it").
 Reply with JSON only, no other text:
 {"to_angel": true or false, "complete": true or false, "stop": true or false, "chat": true or false, "question": "...", "ack": "..."}
@@ -79,8 +89,12 @@ Reply with JSON only, no other text:
 - question: what they want from her in one sentence of at most 40 words, written to stand on its own using the earlier lines. Write it as the question itself, the way they would ask it ("Does that stack with cover?"), never as a report of it ("Asks whether it stacks").
 - ack: for a rules question, three to ten spoken words she says at once while she looks it up, in her voice (warm, quick, a little sassy), reacting to this question, different every time. "" for small talk.`;
 
-export function gateUser(contextLines, last, replying = false) {
-  const note = replying ? "\n\n(Angel has just answered this person; a follow-up without her name is usually for her.)" : "";
+export function gateUser(contextLines, last, replying = false, others = []) {
+  const names = [...new Set(others)].filter(Boolean);
+  /* q-3 (Rhea, 2026-11-22: "Tell the check who else spoke") */
+  const note = !replying ? "" : names.length
+    ? `\n\n(Angel has just answered this person, but since then ${names.join(", ")} also spoke, so the talk may have moved on: say for her only if this line plainly follows up on her answer or asks her something.)`
+    : "\n\n(Angel has just answered this person; a follow-up without her name is usually for her.)";
   return `Earlier lines:\n${contextLines || "(none)"}\n\nLAST line:\n${last}${note}`;
 }
 
@@ -114,7 +128,7 @@ export const replyStart = text => String(text).replace(/\s+/g, " ").trim().slice
 
 /* Ask the gate model. Returns the decision and what it cost. `lastText` is the line as the model sees it
    ("Mira: Angel, ..."); `bareText` is what was said, which the fallback rule reads (it looks for her name first). */
-export async function gate({ claude, model, contextText, lastText, bareText = lastText, replying = false }) {
+export async function gate({ claude, model, contextText, lastText, bareText = lastText, replying = false, others = [] }) {
   try {
     /* the table is waiting on this check: it gets 8 seconds (a call that runs out of time is never sent again), and
        one more try after at most 1.5 s when it is refused as busy, not the 45 seconds and two tries of an answer;
@@ -123,7 +137,7 @@ export async function gate({ claude, model, contextText, lastText, bareText = la
       model,
       max_tokens: 600,
       system: [{ type: "text", text: replying ? FOLLOWUP_SYSTEM : GATE_SYSTEM, cache_control: { type: "ephemeral" } }],
-      messages: [{ role: "user", content: gateUser(contextText, lastText, replying) }],
+      messages: [{ role: "user", content: gateUser(contextText, lastText, replying, others) }],
     }, { timeoutMs: 8000, retries: 1, maxWaitMs: 1500 });
     const text = (json.content ?? []).filter(b => b.type === "text").map(b => b.text).join("");
     /* a reply cut off at the limit: a whole verdict written before the cut is still used (marked, so the log shows it),

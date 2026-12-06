@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { GATE_SYSTEM, FOLLOWUP_SYSTEM, mentionsAngel, isStopRequest, parseGate, gate, gateUser, afterStop, parseHold, holdCheck, holdUser, HOLD_SYSTEM, cleanReady, readyLine, READY_SYSTEM } from "../src/wake.mjs";
+import { GATE_SYSTEM, FOLLOWUP_SYSTEM, mentionsAngel, isStopRequest, isBareStop, parseGate, gate, gateUser, afterStop, parseHold, holdCheck, holdUser, HOLD_SYSTEM, cleanReady, readyLine, READY_SYSTEM } from "../src/wake.mjs";
 import { Claude } from "../src/claude.mjs";
 import { scriptedFetch } from "./helpers.mjs";
 
@@ -22,7 +22,7 @@ test("the model's answer is read, even inside a code fence", () => {
   assert.match(GATE_SYSTEM, /answers or reacts to what she said/, "a reply to her counts without her name");
   assert.match(GATE_SYSTEM, /starts with one and then asks something/, "\"Okay. Good. What about stacking?\" is for her (2026-11-14)");
   assert.match(gateUser("x", "Rhea: Okay. What about stacking?", true), /just answered this person/);
-  assert.doesNotMatch(gateUser("x", "Rhea: hi"), /just answered/);
+  assert.doesNotMatch(gateUser("x", "Mira: hi"), /just answered/);
   assert.match(FOLLOWUP_SYSTEM, /Lean to yes/, "a follow-up is judged by a check that leans to yes");
   assert.equal(parseGate('```json\n{"to_angel": false, "complete": true, "stop": false, "question": ""}\n```').toAngel, false);
   assert.equal(parseGate('{"to_angel": true, "complete": false, "stop": false, "question": ""}').complete, false);
@@ -83,8 +83,10 @@ test("no text, however odd, makes the readers slow (a slow regex would freeze ev
     "{".repeat(n), "[".repeat(n), "[a](".repeat(n / 4), "\n".repeat(n), " \n".repeat(n / 2), "-".repeat(n), "+".repeat(n),
     "angel " + "please ".repeat(n / 7), "Angel," + " ".repeat(n) + "x", "!".repeat(n) + "angel",
     /* the misheard stop (0.2.1): its shapes, short enough to reach the pattern and long */
-    "angel angel angel angel angel angel angel angel angel angel angel angel angel angel angel angel's top x", "top " + "angel ".repeat(18) + "x", "angel's top ".repeat(n / 12)];
-  const readers = { isStopRequest, mentionsAngel, parseGate: t => parseGate(t, t), parseHold: t => parseHold(t, t), cleanReady, typedQuestion: t => typedQuestion(t, "123"), speakable };
+    "angel angel angel angel angel angel angel angel angel angel angel angel angel angel angel angel's top x", "top " + "angel ".repeat(18) + "x", "angel's top ".repeat(n / 12),
+    /* the bare stop (q-4): its shapes, short and long */
+    "stop, stop, stop, stop, stop, stop x", "okay stop" + " ,".repeat(15) + "x", "stop ".repeat(n / 5)];
+  const readers = { isStopRequest, isBareStop, mentionsAngel, parseGate: t => parseGate(t, t), parseHold: t => parseHold(t, t), cleanReady, typedQuestion: t => typedQuestion(t, "123"), speakable };
   for (const [name, read] of Object.entries(readers)) {
     for (const [i, text] of odd.entries()) {
       const t0 = performance.now();
@@ -93,6 +95,21 @@ test("no text, however odd, makes the readers slow (a slow regex would freeze ev
       assert.ok(ms < 50, `${name} took ${ms.toFixed(0)} ms on odd text #${i}`);
     }
   }
+});
+
+test("(wk-17) a stop word alone counts as a bare stop; with more words, or her name, it doesn't", () => {
+  for (const t of ["Stop.", "stop", "Okay, stop.", "Stop, stop!", "That's enough.", "Enough", "No, stop please", "Hush", "Shut up.", "Okay stop now"]) assert.ok(isBareStop(t), t);
+  for (const t of ["stop the bleeding", "Let me stop here", "Don't stop", "We should stop for the night", "Bus stop", "Never mind", "", "Angel, stop", "Stop. What does grabbed do?"]) assert.ok(!isBareStop(t), t);
+});
+
+test("(wk-18) a follow-up check is told who else spoke since her answer (q-3); with nobody, the usual lean-yes note", () => {
+  const plain = gateUser("", "Mira: So it must have its own way", true);
+  assert.match(plain, /usually for her/);
+  const told = gateUser("", "Mira: So it must have its own way", true, ["Dana", "Sam", "Dana"]);
+  assert.match(told, /since then Dana, Sam also spoke/);
+  assert.doesNotMatch(told, /usually for her/);
+  assert.equal(gateUser("", "Mira: hi", false, ["Dana"]).includes("Dana"), false, "not a follow-up: no note");
+  assert.match(FOLLOWUP_SYSTEM, /others at the table have spoken since her answer/);
 });
 
 test("a follow-up goes to the leaning-yes check, anything else to the general one", async () => {

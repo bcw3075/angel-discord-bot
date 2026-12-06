@@ -37,7 +37,7 @@ export function buildServices(cfg, { fetchImpl = fetch, dataDir = DATA_DIR } = {
       for (const piece of chunkText(text)) clips.push(await synthesize(piece, { apiKey: cfg.deepgramApiKey, voice: cfg.ttsVoice, format: "ogg", fetchImpl }));
       return clips;
     },
-    gate: ({ contextText, lastText, bareText, replying }) => gate({ claude, model: cfg.gateModel, contextText, lastText, bareText, replying }),
+    gate: ({ contextText, lastText, bareText, replying, others }) => gate({ claude, model: cfg.gateModel, contextText, lastText, bareText, replying, others }),
     /* a busy table (0.1.3): what a line said while she holds an answer means, and her own "I'm ready" words */
     hold: ({ contextText, lastText, bareText, asker, question, cutIn, ready }) => holdCheck({ claude, model: cfg.gateModel, contextText, lastText, bareText, asker, question, cutIn, ready }),
     readyLine: ({ question, asker, earlier }) => readyLine({ claude, model: cfg.gateModel, question, asker, earlier }),

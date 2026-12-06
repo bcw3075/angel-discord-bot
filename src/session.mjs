@@ -6,7 +6,7 @@
 import { packetsToWav, createDecoder } from "./audio.mjs";
 import { HearingWatch } from "./hearing.mjs";
 import { Transcript } from "./transcript.mjs";
-import { mentionsAngel, isStopRequest, afterStop, parseHold } from "./wake.mjs";
+import { mentionsAngel, isStopRequest, isBareStop, afterStop, parseHold } from "./wake.mjs";
 import { Floor } from "./floor.mjs";
 import { typedAnswer, shortQuestion } from "./answer.mjs";
 import { speakable, SentenceCutter } from "./speech.mjs";
@@ -54,6 +54,7 @@ export class Session {
     this.open = new Map();
     this.capped = false;
     this.ended = false;
+    this.transcribing = new Set(); /* pieces that have ended and are being transcribed: { at, done } (her "I'm ready" waits for them) */
     this.lastStopAt = -Infinity; /* when the last "stop" was said: a question said before it is dropped or not spoken */
     this.answering = Promise.resolve();
     this.ackClips = null;
@@ -372,7 +373,11 @@ export class Session {
     const hearing = this.transcribe(piece.wav, { names: [...this.names] });
     /* "Angel, stop" doesn't wait its turn behind an earlier piece still being transcribed */
     let stoppedEarly = false;
-    hearing.then(h => { if (!this.ended && h?.text && isStopRequest(h.text)) { stoppedEarly = true; this.stop(startedAt); this.log.info(`${this.speakerOf(userId)?.name ?? "Someone"} said stop: she stops (heard at once)`); } }).catch(() => {});
+    hearing.then(h => { if (!this.ended && h?.text && this.isStop(h.text, startedAt, startedAt + piece.durationMs)) { stoppedEarly = true; this.stop(startedAt); this.log.info(`${this.speakerOf(userId)?.name ?? "Someone"} said stop: she stops (heard at once)`); } }).catch(() => {});
+    /* registered after the stop above, so a stop in it has been acted on when this settles */
+    const inFlight = { at: startedAt, done: hearing.then(() => {}, () => {}) };
+    this.transcribing.add(inFlight);
+    inFlight.done.then(() => this.transcribing.delete(inFlight));
     const before = this.heardOrder.get(userId) ?? Promise.resolve();
     let handling = null;
     const turn = before.then(async () => {
@@ -470,6 +475,27 @@ export class Session {
   /* said (or still being said) since the held question; the asker's own lines from before it are theirs */
   sinceHeld(h, line, until) { return Math.max(line.at, until ?? line.at) > h.at && !(line.userId === h.userId && line.at <= h.at); }
 
+  /* "Angel, stop" and friends; or a stop word alone (q-4, Rhea 2026-11-22: "Anyone's bare stop") said while she was
+     speaking: begun while she spoke, or still being said as she spoke */
+  isStop(text, at, end = at) {
+    if (isStopRequest(text)) return true;
+    if (!isBareStop(text)) return false;
+    let periods = [];
+    try { periods = typeof this.voice.ownSpeech === "function" ? this.voice.ownSpeech() ?? [] : []; } catch { periods = []; }
+    return periods.some(([start, stop]) => (end ?? at) >= start && at <= (stop ?? Infinity));
+  }
+
+  /* names of the others heard since `from` (not `uid`, not Angel): a follow-up check is told of them (q-3) */
+  othersSince(from, uid) {
+    const names = [];
+    for (const l of this.transcript.lines) {
+      if (l.kind === "angel" || !l.userId || l.userId === uid) continue;
+      if ((l.end ?? l.at) < from) continue;
+      if (!names.includes(l.speaker)) names.push(l.speaker);
+    }
+    return names;
+  }
+
   /* a stop said after the question was said cancels it, wherever it is: transcribing, being checked, queued or looked up */
   stoppedSince(at) { return this.lastStopAt > at; }
 
@@ -484,7 +510,7 @@ export class Session {
   }
 
   async onLine(line, until = line.at, more = false, released = null) {
-    if (isStopRequest(line.text)) { this.stop(line.at); this.log.info(`${line.speaker} said stop: she stops`); return; }
+    if (this.isStop(line.text, line.at, line.end)) { this.stop(line.at); this.log.info(`${line.speaker} said stop: she stops`); return; }
     const uid = line.userId;
     /* She is holding an answer: every line said since the held question, by anyone and however it arrives (the end of
        a long talk, the rest of an "Angel?", a line said while their earlier one is still being checked, the asker's
@@ -563,7 +589,11 @@ export class Session {
     this.checking.set(uid, later);
     this.counts.gateChecks++;
     let decision;
-    try { decision = await this.gate({ contextText: context, lastText: `${line.speaker}: ${text}`, bareText: text, replying: replying && !wasNamed }); }
+    const followUp = replying && !wasNamed;
+    /* q-3 (Rhea, 2026-11-22: "Tell the check who else spoke"): others talking since her answer may mean the talk has
+       moved on (2026-12-05 game, 15:31: Rhea thinking aloud to the table was taken as for her) */
+    const others = followUp ? this.othersSince(r.from, uid) : [];
+    try { decision = await this.gate({ contextText: context, lastText: `${line.speaker}: ${text}`, bareText: text, replying: followUp, ...(others.length ? { others } : {}) }); }
     finally { if (this.checking.get(uid) === later) this.checking.delete(uid); }
     if (typeof decision.dollars === "number") this.costs.claude += decision.dollars;
     if (decision.error) this.log.warn(`the "was that for me?" check failed (${decision.error}); the plain rule decided`);
@@ -1231,6 +1261,16 @@ export class Session {
         clearTimeout(timer);
         if (h.signal || h.goAsked || got?.late || this.ended || h.mode === "invite" || this.stoppedSince(qc.at)) return;
         if (got?.failed) { cutFailed = true; this.log.warn(`couldn't make her "I'm ready" (${got.failed.message}): waiting without it`); return; }
+        /* a piece that has ended and is being transcribed may be "Angel, stop": waited for (at most cutInHearMs) before
+           she cuts in (2026-12-05 game, 15:30:21: "Hold that thought" began as a player's "Angel Stop", ended a second
+           before, came back from the transcriber). Talk still going on is not waited for: "Yes, cut in anyway". */
+        const inFlight = [...this.transcribing].map(p => p.done);
+        if (inFlight.length) {
+          let t2;
+          await Promise.race([Promise.all(inFlight), new Promise(r => { t2 = setTimeout(r, Math.max(0, Math.min(this.cfg.cutInHearMs ?? 2500, left()))); })]);
+          clearTimeout(t2);
+          if (h.signal || h.goAsked || this.ended || h.mode === "invite" || this.stoppedSince(qc.at)) return;
+        }
         /* only while someone is talking. Her "I'm ready" may land over words not heard yet (Rhea, 2026-11-15 15:0x,
            after review 6 showed that waiting to be sure meant she never cut in at a table that talks with breaths:
            "Yes, cut in anyway"); her answer itself never goes over an unheard line. */
