@@ -98,8 +98,8 @@ test("no text, however odd, makes the readers slow (a slow regex would freeze ev
 });
 
 test("(wk-17) a stop word alone counts as a bare stop; with more words, or her name, it doesn't", () => {
-  for (const t of ["Stop.", "stop", "Okay, stop.", "Stop, stop!", "That's enough.", "Enough", "No, stop please", "Hush", "Shut up.", "Okay stop now"]) assert.ok(isBareStop(t), t);
-  for (const t of ["stop the bleeding", "Let me stop here", "Don't stop", "We should stop for the night", "Bus stop", "Never mind", "", "Angel, stop", "Stop. What does grabbed do?"]) assert.ok(!isBareStop(t), t);
+  for (const t of ["Stop.", "stop", "Okay, stop.", "Stop, stop!", "That's enough.", "That’s enough", "Enough", "No, stop please", "Please stop", "Stop it.", "Stop talking", "Okay okay stop", "Hush", "Shut up.", "Okay stop now"]) assert.ok(isBareStop(t), t);
+  for (const t of ["stop the bleeding", "Let me stop here", "Don't stop", "We should stop for the night", "Bus stop", "Never mind", "", "Angel, stop", "Stop. What does grabbed do?", "Stop it, Sam is right"]) assert.ok(!isBareStop(t), t);
 });
 
 test("(wk-18) a follow-up check is told who else spoke since her answer (q-3); with nobody, the usual lean-yes note", () => {

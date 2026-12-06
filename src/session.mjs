@@ -15,6 +15,9 @@ import { speakable, SentenceCutter } from "./speech.mjs";
 /* when the check gave no reaction of its own (a typed question, a failed check) */
 export const ACKS = ["Ooh, good one. Let me look.", "Hang on, pulling the page.", "One moment, checking the books.", "On it.", "Let me make sure I get this right.", "Give me a second with that one."];
 
+/* a bare stop begun this soon after one of her clips ends still counts: the gap between two sentences of an answer */
+const BARE_STOP_GAP_MS = 1500;
+
 export function echoOf(heard, said = "") {
   const words = t => String(t).toLowerCase().match(/[a-z0-9']+/g) ?? [];
   const h = words(heard), mine = new Set(words(said));
@@ -480,9 +483,12 @@ export class Session {
   isStop(text, at, end = at) {
     if (isStopRequest(text)) return true;
     if (!isBareStop(text)) return false;
+    /* her own voice coming back is not a stop (review 19) */
+    try { if (this.voice.inEchoWindow(at) && echoOf(text, this.ownWords())) return false; } catch { /* no echo test */ }
     let periods = [];
     try { periods = typeof this.voice.ownSpeech === "function" ? this.voice.ownSpeech() ?? [] : []; } catch { periods = []; }
-    return periods.some(([start, stop]) => (end ?? at) >= start && at <= (stop ?? Infinity));
+    /* an answer is played a sentence a clip, with short gaps between: a stop said in a gap counts (review 19) */
+    return periods.some(([start, stop]) => (end ?? at) >= start && at <= (stop ?? Infinity) + BARE_STOP_GAP_MS);
   }
 
   /* names of the others heard since `from` (not `uid`, not Angel): a follow-up check is told of them (q-3) */
@@ -490,7 +496,9 @@ export class Session {
     const names = [];
     for (const l of this.transcript.lines) {
       if (l.kind === "angel" || !l.userId || l.userId === uid) continue;
-      if ((l.end ?? l.at) < from) continue;
+      if (l.at < from) continue; /* begun since her answer ended (review 19: not talk over its last moments) */
+      /* her own answer coming back through their mic is not them speaking (review 19) */
+      try { if (this.voice.inEchoWindow(l.at) && echoOf(l.text, this.ownWords())) continue; } catch { /* no echo test */ }
       if (!names.includes(l.speaker)) names.push(l.speaker);
     }
     return names;
@@ -1264,12 +1272,24 @@ export class Session {
         /* a piece that has ended and is being transcribed may be "Angel, stop": waited for (at most cutInHearMs) before
            she cuts in (2026-12-05 game, 15:30:21: "Hold that thought" began as a player's "Angel Stop", ended a second
            before, came back from the transcriber). Talk still going on is not waited for: "Yes, cut in anyway". */
+        /* Talk that ended under silenceMs ago is not a piece yet: its piece is waited for too (review 19). The whole
+           wait is capped at cutInHearMs and never runs into the hold's limit: no "I'm ready" at the limit (review 19:
+           she said it there, then let the answer go). A go-ahead ends it at once. */
+        const capAt = this.now() + Math.min(this.cfg.cutInHearMs ?? 2500, Math.max(0, left() - 300));
+        let stillComing = 0;
+        if (f && typeof f.lastEnds === "function") {
+          const now = this.now();
+          for (const [uid, { end }] of f.lastEnds(this.cfg.minUtteranceMs, this.cfg.silenceMs, now)) {
+            try { if (this.voice.shouldListen && !this.voice.shouldListen(uid)) continue; } catch { continue; }
+            if (end <= now && now - end < reachMs) stillComing = Math.max(stillComing, reachMs - (now - end));
+          }
+        }
+        const pause = ms => { let t2; return { p: new Promise(r => { t2 = setTimeout(r, Math.max(0, ms)); }), clear: () => clearTimeout(t2) }; };
+        if (stillComing > 0) { const w = pause(Math.min(stillComing, capAt - this.now())); await Promise.race([w.p, h.kicked]); w.clear(); }
         const inFlight = [...this.transcribing].map(p => p.done);
-        if (inFlight.length) {
-          let t2;
-          await Promise.race([Promise.all(inFlight), new Promise(r => { t2 = setTimeout(r, Math.max(0, Math.min(this.cfg.cutInHearMs ?? 2500, left()))); })]);
-          clearTimeout(t2);
-          if (h.signal || h.goAsked || this.ended || h.mode === "invite" || this.stoppedSince(qc.at)) return;
+        if (inFlight.length && this.now() < capAt) { const w = pause(capAt - this.now()); await Promise.race([Promise.all(inFlight), w.p, h.kicked]); w.clear(); }
+        if (stillComing > 0 || inFlight.length) {
+          if (h.signal || h.goAsked || this.ended || h.mode === "invite" || this.stoppedSince(qc.at) || left() <= 300) return;
         }
         /* only while someone is talking. Her "I'm ready" may land over words not heard yet (Rhea, 2026-11-15 15:0x,
            after review 6 showed that waiting to be sure meant she never cut in at a table that talks with breaths:

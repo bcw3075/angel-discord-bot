@@ -35,7 +35,7 @@ afterEach(() => { for (const x of made.splice(0)) { try { x.end(); } catch { /* 
 
 const FAST = { silenceMs: 0, busyBlipMs: 30, busyPauseMs: 40, busyFirstWaitMs: 300, busyGapMs: 80, busyMaxHoldMs: 3000, cutInHearMs: 2500, ackPhrase: "" };
 
-function setup({ stt, cfg = {}, gate = a => ({ toAngel: true, complete: true, stop: false, question: a.bareText }) } = {}) {
+function setup({ stt, cfg = {}, readyMs = 0, gate = a => ({ toAngel: true, complete: true, stop: false, question: a.bareText }) } = {}) {
   const voice = new FakeVoice();
   const posted = [], readies = [], asked = [], gates = [], logs = [];
   const post = { send: async text => { const m = { text, edits: [], edit: async t => { m.edits.push(t); }, delete: async () => { m.deleted = true; } }; posted.push(m); return m; } };
@@ -45,10 +45,10 @@ function setup({ stt, cfg = {}, gate = a => ({ toAngel: true, complete: true, st
     tts: async text => [Buffer.from(`clip:${text}`)],
     gate: async a => { gates.push(a); return { dollars: 0.0001, ...gate(a) }; },
     hold: async () => ({ dollars: 0.0001, kind: "none" }),
-    readyLine: async a => { readies.push(a); return { dollars: 0.0001, text: "Got it, whenever you're ready." }; },
+    readyLine: async a => { readies.push(a); if (readyMs) await sleep(readyMs); return { dollars: 0.0001, text: "Got it, whenever you're ready." }; },
     answer: async q => { asked.push(q); return { say: `Answer to: ${q.question}`, sources: [], lookups: 1, dollars: 0.02 }; },
     speakerOf: id => ({ name: { p1: "Mira", p2: "Sam", p3: "Dana" }[id] ?? id, role: "player" }),
-    log: { info: m => logs.push(m), warn: m => logs.push(m), error() {}, debug() {} },
+    log: { info: m => { logs.push(m); if (process.env.DBG) console.log(Date.now() % 100000, m); }, warn: m => logs.push(m), error() {}, debug() {} },
   });
   made.push(s);
   return { s, voice, posted, readies, asked, gates, logs };
@@ -115,7 +115,7 @@ test("(se-20) anyone's bare 'Stop.' while she speaks cuts her off (q-4); the sam
   await x.s.answering;
   const stopsThen = x.voice.stops;
   const gatesThen = x.gates.length;
-  await sleep(50);
+  await sleep(1700);                           // past the gap allowed between her sentences
   speech(x.voice, "p2");                       // said with her quiet
   await sleep(150);
   assert.equal(x.voice.stops, stopsThen, "not a stop when she isn't speaking");
@@ -146,4 +146,56 @@ test("(se-21) with nobody else heard since her answer, the follow-up check gets 
   await until(() => x.gates.length === 2);
   assert.equal(x.gates[1].replying, true);
   assert.equal(x.gates[1].others, undefined);
+});
+
+test("(se-19) the wait never runs into the hold's limit: no 'I'm ready' said at the limit and then the answer let go (review 19)", async () => {
+  const x = await started(setup({ readyMs: 700, cfg: { busyMaxHoldMs: 1000 }, stt: scripted(["Angel, how do you remove enfeebled?", () => new Promise(() => {})]) }));
+  x.voice.talk("p3", true, Date.now() - 500);
+  speech(x.voice, "p1");
+  await until(() => x.s.holding);
+  speech(x.voice, "p2");                       // stuck with the transcriber
+  await until(() => x.s.counts.letGo === 1, 3000);
+  await x.s.answering;
+  assert.deepEqual(x.voice.spoken, [], "nothing said at the limit");
+});
+
+test("(se-19) talk that ended a moment ago, its piece not sent yet: waited for too; 'Angel stop' in it means no 'I'm ready' (review 19)", async () => {
+  const x = await started(setup({ cfg: { minUtteranceMs: 100 }, stt: scripted(["Angel, how do you remove enfeebled?", "Angel stop"]) }));
+  x.voice.talk("p3", true, Date.now() - 500);  // the table stays busy
+  speech(x.voice, "p1");
+  await until(() => x.s.holding);
+  const began = Date.now();
+  x.voice.talk("p2", true, began);             // Sam starts after the question
+  await sleep(250);
+  x.voice.talk("p2", false);                   // and stops just before she would cut in
+  await sleep(130);
+  speech(x.voice, "p2", began);                // his piece reaches her a moment later
+  await x.s.answering;
+  await sleep(50);
+  assert.deepEqual(x.voice.spoken, [], "no 'I'm ready' over it");
+  assert.ok(x.logs.some(m => /Sam said stop/.test(m)));
+});
+
+test("(se-20) a bare stop said in the gap between two sentences of her answer counts; one said long after doesn't; her own echo doesn't (review 19)", async () => {
+  const x = await started(setup({ stt: scripted([]) }));
+  const now = Date.now();
+  x.voice.periods = [[now - 4000, now - 2500], [now - 2200, now - 800]];
+  assert.ok(x.s.isStop("Stop.", now - 2400, now - 2300), "in the gap between clips");
+  assert.ok(x.s.isStop("Stop.", now - 500, now - 200), "just after a clip, before the next");
+  assert.ok(!x.s.isStop("Stop.", now + 1500, now + 1800), "long after she finished");
+  x.voice.inEchoWindow = () => true;
+  x.s.lastSaid = "That's enough.";
+  assert.ok(!x.s.isStop("That's enough.", now - 1000, now - 900), "her own words coming back");
+});
+
+test("(se-21) the names left out: talk begun before her answer ended, and her answer coming back through a mic (review 19)", async () => {
+  const x = await started(setup({ stt: scripted([]) }));
+  const from = Date.now() - 1000;
+  x.s.lastSaid = "Enfeebled has no cure of its own.";
+  x.voice.inEchoWindow = at => at < from + 2500;
+  x.s.transcript.add({ at: from - 3000, end: from + 500, userId: "p3", speaker: "Dana", role: "player", text: "Mhmm, right.", kind: "voice" });
+  x.s.transcript.add({ at: from + 100, end: from + 900, userId: "p2", speaker: "Sam", role: "player", text: "Enfeebled has no cure of its own.", kind: "voice" });
+  assert.deepEqual(x.s.othersSince(from, "p1"), []);
+  x.s.transcript.add({ at: from + 3000, end: from + 4000, userId: "p2", speaker: "Sam", role: "player", text: "Treat condition works.", kind: "voice" });
+  assert.deepEqual(x.s.othersSince(from, "p1"), ["Sam"]);
 });

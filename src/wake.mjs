@@ -29,7 +29,7 @@ export function mentionsAngel(text) {
 /* A stop word alone, with no name (q-4, Rhea 2026-11-22: "Anyone's bare stop"): "Stop.", "Okay, stop", "Stop, stop",
    "That's enough." Counts only for a line begun while she is speaking (the caller checks), since "stop" is common
    table talk. Not "never mind": that is said to the table too often. */
-const BARE_STOP = /^[\s"'“]*(?:(?:ok(?:ay)?|oh|no|hey|alright|all right)[\s,.!-]+)?(?:stop|enough|that'?s enough|hush|shush|shut up|be quiet|quiet)(?:[\s,.!-]+(?:stop|please|now|thanks|thank you))*[\s,.!"'”]*$/i;
+const BARE_STOP = /^[\s"'“]*(?:(?:ok(?:ay)?|oh|no|hey|alright|all right|please)[\s,.!-]+){0,3}(?:stop(?: it| talking)?|enough|that['’]?s enough|hush|shush|shut up|be quiet|quiet)(?:[\s,.!-]+(?:stop|please|now|thanks|thank you))*[\s,.!"'”]*$/i;
 export function isBareStop(text) {
   const t = String(text ?? "");
   return t.length <= 40 && BARE_STOP.test(t);
