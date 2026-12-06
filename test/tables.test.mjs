@@ -813,3 +813,17 @@ test("(tb-33) review 17: a usual table naming the shared voice channel doesn't r
   assert.equal(pickTable(t3, guildA, { id: "c1" }, { name: "guest" }).table.name, "guest", "the exact spelling wins");
   assert.equal(pickTable(t3, guildA, { id: "c1" }, { name: "GUEST" }).table, null, "two that differ only in case: neither");
 });
+
+test("(sh-2) a table's shared accounts are read; anything wrong is left out with a note", () => {
+  const root = tmp();
+  makeTable(root, "one", { server: "111", shared: { "123456789012345678": ["Sam", " Lee ", "sam"], "323456789012345678": ["A", "B", "C", "D", "E", "F", "G"], "abc": ["A", "B"], "223456789012345678": ["Solo"] } });
+  makeTable(root, "two", { server: "111", shared: ["no"] });
+  const t = loadTables({ dir: root });
+  const one = t.list.find(x => x.name === "one"), two = t.list.find(x => x.name === "two");
+  assert.deepEqual(one.shared, { "123456789012345678": ["Sam", "Lee"], "323456789012345678": ["A", "B", "C", "D", "E", "F"] });
+  assert.ok(t.problems.some(p => /323456789012345678 has 7 names; only the first 6/.test(p)));
+  assert.deepEqual(two.shared, {});
+  assert.ok(t.problems.some(p => /"shared" has "abc"/.test(p)));
+  assert.ok(t.problems.some(p => /"shared" for 223456789012345678 needs two or more names/.test(p)));
+  assert.ok(t.problems.some(p => /tables\/two\/table.json: "shared" should be/.test(p)));
+});

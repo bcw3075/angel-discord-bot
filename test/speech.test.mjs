@@ -86,3 +86,21 @@ test("sentences are cut off as they are written, whatever the size of the pieces
   for (const ch of "Is that really so?!?!\" Yes it is.") got.push(...marks.push(ch));
   assert.deepEqual([...got, marks.flush()], ["Is that really so?!?!\"", "Yes it is."], "a run of end marks coming one at a time is still one end");
 });
+
+test("(sh-1) an account people share: the voices are asked for and come back as turns, one per run of a voice", async () => {
+  const words = [["Okay.", 0, 0.2, 0.5], ["This", 1, 0.8, 0.9], ["is", 1, 0.9, 1.0], ["Sam.", 1, 1.0, 1.3], ["Right.", 0, 1.6, 1.9]]
+    .map(([w, speaker, start, end]) => ({ word: w.toLowerCase(), punctuated_word: w, speaker, start, end }));
+  const f = scriptedFetch([{ body: { metadata: { duration: 2 }, results: { channels: [{ alternatives: [{ transcript: "Okay. This is Sam. Right.", confidence: 0.9, words }] }] } } }]);
+  const r = await transcribe(Buffer.from("RIFF"), { apiKey: "dg", diarize: true, fetchImpl: f });
+  assert.equal(new URL(f.calls[0].url).searchParams.get("diarize"), "true");
+  assert.deepEqual(r.turns, [
+    { voice: 0, text: "Okay.", start: 0.2, end: 0.5 },
+    { voice: 1, text: "This is Sam.", start: 0.8, end: 1.3 },
+    { voice: 0, text: "Right.", start: 1.6, end: 1.9 },
+  ]);
+  /* not asked: no voices asked for, no turns */
+  const g = scriptedFetch([{ body: { metadata: { duration: 1 }, results: { channels: [{ alternatives: [{ transcript: "Hi", words }] }] } } }]);
+  const plain = await transcribe(Buffer.from("RIFF"), { apiKey: "dg", fetchImpl: g });
+  assert.equal(new URL(g.calls[0].url).searchParams.get("diarize"), null);
+  assert.equal(plain.turns, undefined);
+});
