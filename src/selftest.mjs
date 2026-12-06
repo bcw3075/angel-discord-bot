@@ -10,7 +10,8 @@ import { SentenceCutter } from "./speech.mjs";
 /* The cases. Each is its own conversation: its steps are said one after another, as at a table. For a step:
    - `forHer` (default true), `chat`, `complete` are what the "was that for me?" check should say ("either" when a
      line can fairly be read both ways; the step is still answered);
-   - `checkOnly` stops after the check; `replying` means she has just answered this person;
+   - `checkOnly` stops after the check; `replying` means she has just answered this person (`others`: who else spoke
+     since, q-3);
    - `want` are things a right answer says and `never` things it must not say (patterns over what she says and
      writes together); `lookups` is the least number of lookups a rules answer needs (0 for small talk);
    - `typed` asks it as a typed question (no check);
@@ -230,6 +231,13 @@ export const CASES = [
     { say: "Thanks.", replying: true, forHer: false, checkOnly: true },
     { say: "Okay Sam, it's your turn, roll initiative.", replying: true, forHer: false, checkOnly: true },
   ] },
+  /* q-3: others talked since her answer, and the person she answered thinks aloud to the table (2026-12-05 game, 15:31) */
+  { id: "check-reply-after-others-spoke", before: ["The GM: Angel, how do you remove enfeebled?", "Angel: Enfeebled has no cure of its own. It ends when its duration does, or something lowers it, like Treat Condition from the Medic archetype.", "Dana: Okay. So", "Sam: The duration is. But if you don't wanna wait, you can use treat condition."], steps: [
+    { say: "So it must have its own way of being removed based off of what put it on there. That probably states what drops it.", replying: true, others: ["Dana", "Sam"], forHer: false, checkOnly: true },
+  ] },
+  { id: "check-follow-up-after-others-spoke", before: ["The GM: Angel, how do you remove enfeebled?", "Angel: Enfeebled has no cure of its own. It ends when its duration does, or something lowers it, like Treat Condition from the Medic archetype.", "Sam: Mhmm."], steps: [
+    { say: "And does Restoration lower it too?", replying: true, others: ["Sam"], checkOnly: true },
+  ] },
   /* ---- a busy table (0.1.3, Rhea's d-7): what a line said while she waits to give her answer means, and her own
      "I'm ready" words ---- */
   { id: "hold-go-aheads", waiting: WAIT, steps: [
@@ -321,7 +329,7 @@ async function runStep({ services, asker, role = "GM", step, lines, now, previou
   if (!step.typed) {
     const g0 = now();
     try {
-      const d = await services.gate({ contextText: lines.slice(-7).join("\n"), lastText: `${asker}: ${step.say}`, bareText: step.say, replying: step.replying === true });
+      const d = await services.gate({ contextText: lines.slice(-7).join("\n"), lastText: `${asker}: ${step.say}`, bareText: step.say, replying: step.replying === true, ...(step.others ? { others: step.others } : {}) });
       r.check = { ms: now() - g0, toAngel: d.toAngel === true, stop: d.stop === true, chat: d.chat === true, complete: d.complete !== false, question: d.question ?? "", ack: d.ack ?? "", error: d.error ?? "", fallback: d.fallback === true, dollars: d.dollars ?? 0 };
       /* a check Claude refused is the kind of fault this run exists to find: it is a failure, not a note */
       if (/^Claude answered 4/.test(d.error ?? "")) r.failed = `the check: ${d.error}`;

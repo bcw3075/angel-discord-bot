@@ -57,6 +57,9 @@ export const DEFAULTS = Object.freeze({
      busyGapMs of quiet or a go-ahead, and lets the spoken answer go after busyMaxHoldMs. Talk shorter than
      busyBlipMs (a cough) doesn't count. false: she speaks at once, as before 0.1.3. */
   busyTable: true,
+  /* before her "I'm ready" goes over the table, a piece of speech that has ended and is being transcribed is waited
+     for, at most this long: it may be "Angel, stop" (2026-12-05 game, 15:30) */
+  cutInHearMs: 2500,
   busyBlipMs: 500,
   busyPauseMs: 800,
   busyFirstWaitMs: 2000,
