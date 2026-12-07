@@ -27,18 +27,28 @@ export function echoOf(heard, said = "") {
 
 /* what a dropped reply's wait resolves to */
 const DROPPED = Symbol("dropped");
+/* the quiet test: how far under the quiet cut-off a piece may be and still be transcribed on the side */
+export const QUIET_TEST_DB = 6;
+/* ...and how many of those side transcriptions may run at once */
+export const QUIET_TEST_AT_ONCE = 2;
 
 /* what a question typed to her gets at a table where she only listens */
 export const LISTEN_ONLY_REPLY = "I'm only listening at this table, so I don't answer questions here. I'm keeping the transcript.";
 
 export class Session {
-  constructor({ cfg, voice, post, stt, tts, gate, answer, speakerOf, hold = null, readyLine = null, transcript = new Transcript(), keytermCount = 1, log, now = Date.now, newDecoder = createDecoder, dailyOver = () => false, listenOnly = false, showCosts = true, shared = {}, alert = null, hearing = {}, clock = t => new Date(t).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) }) {
+  constructor({ cfg, voice, post, stt, tts, gate, answer, speakerOf, hold = null, readyLine = null, transcript = new Transcript(), keytermCount = 1, log, now = Date.now, newDecoder = createDecoder, dailyOver = () => false, listenOnly = false, showCosts = true, shared = {}, quietTest = false, alert = null, hearing = {}, clock = t => new Date(t).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) }) {
     Object.assign(this, { cfg, voice, post, stt, tts, gate, answer, speakerOf, hold, readyLine, transcript, keytermCount, log, now, newDecoder, dailyOver, alert, clock });
     /* a table where she only listens (0.2.0, d-10): every piece is transcribed into the transcript and nothing else
        happens: no "was that for me?" check, no answer, no lookups, never a word aloud */
     this.listenOnly = listenOnly === true;
     /* on a server that isn't the owner's, no dollar figure in anything she posts (Rhea, 2026-11-28) */
     this.showCosts = showCosts !== false;
+    /* the quiet test (the owner, 2026-12-07, after 45 minutes of one player's sound were skipped as too quiet): each
+       quiet piece within QUIET_TEST_DB of the cut-off is also transcribed, on the side, and only counted; what it
+       finds is never written into the transcript, told to anyone or sent anywhere */
+    this.quietTest = quietTest === true;
+    this.quietBy = new Map();
+    this.probing = new Set();
     /* accounts people sometimes share: userId → { names, current, lastAt } (Rhea, 2026-12-05) */
     this.shared = new Map(Object.entries(shared ?? {}).filter(([, n]) => Array.isArray(n) && n.length >= 2).map(([id, names]) => [id, { names, current: null, cuedAt: -Infinity, order: Promise.resolve() }]));
     this.startedAt = now();
@@ -210,7 +220,7 @@ export class Session {
      piece is lost and the hearing watch is told. */
   toWav(userId, packets) {
     const attempt = () => {
-      try { return packetsToWav(this.decoderFor(userId), packets, this.cfg); }
+      try { return packetsToWav(this.decoderFor(userId), packets, this.quietTest ? { ...this.cfg, probeDb: QUIET_TEST_DB } : this.cfg); }
       catch (e) { return { wav: null, durationMs: packets.length * 20, reason: "broken", error: e.message }; }
     };
     const broken = p => p.reason === "broken" || (p.reason !== "short" && (p.badPackets ?? 0) * 2 > packets.length);
@@ -235,7 +245,45 @@ export class Session {
     const why = piece.reason === "short" || piece.reason === "quiet" ? piece.reason : "broken";
     t[why]++;
     t.skippedMs += piece.durationMs ?? 0;
-    if (why === "quiet" && Number.isFinite(piece.levelDb) && piece.levelDb >= (this.cfg.minLevelDb ?? -50) - 6) t.close++;
+    if (why === "quiet" && Number.isFinite(piece.levelDb) && piece.levelDb >= (this.cfg.minLevelDb ?? -50) - QUIET_TEST_DB) t.close++;
+    if (why === "quiet" && piece.probe && this.quietTest && !this.ended) this.probeQuiet(userId, piece);
+  }
+
+  /* one near-cut-off quiet piece transcribed on the side: counted (pieces, ones with words, words, seconds) with up to
+     three short samples per speaker for the log on the owner's PC; its cost counts as transcription. Never through
+     `transcribe`, so the hearing watch isn't told about it. */
+  probeQuiet(userId, piece) {
+    let q = this.quietBy.get(userId);
+    if (!q) this.quietBy.set(userId, q = { tried: 0, worded: 0, words: 0, ms: 0, failed: 0, busy: 0, dollars: 0, samples: [] });
+    /* at most QUIET_TEST_AT_ONCE at a time, so the side transcriptions can't crowd out the real ones (review 20) */
+    if (this.probing.size >= QUIET_TEST_AT_ONCE) { q.busy++; return; }
+    q.tried++;
+    q.ms += piece.durationMs ?? 0;
+    const p = Promise.resolve().then(() => this.stt(piece.probe, { names: [...this.names] })).then(heard => {
+      const dollars = this.sttCost(heard?.seconds || (piece.durationMs ?? 0) / 1000);
+      this.costs.stt += dollars;
+      q.dollars += dollars;
+      const text = String(heard?.text ?? "").trim();
+      if (!text) return;
+      q.worded++;
+      q.words += text.split(/\s+/).length;
+      if (q.samples.length < 3) q.samples.push(text.length > 60 ? `${text.slice(0, 57)}...` : text);
+    }).catch(() => { q.failed++; });
+    this.probing.add(p);
+    p.finally(() => this.probing.delete(p)).catch(() => {});
+  }
+
+  /* the quiet test's line for the log */
+  quietReport() {
+    if (!this.quietTest) return "";
+    const rows = [...this.quietBy.entries()].sort((a, b) => b[1].tried - a[1].tried);
+    if (!rows.length) return "no quiet piece came near the cut-off";
+    return rows.map(([uid, q]) => {
+      let name = uid;
+      try { name = this.speakerOf(uid)?.name ?? uid; } catch { /* left as the id */ }
+      if (name === "Someone") name = `Someone (${uid})`;
+      return `${name}: ${q.tried} near the cut-off (${Math.round(q.ms / 1000)} s), ${q.worded} with words (${q.words} words)${q.failed ? `, ${q.failed} not transcribed` : ""}${q.busy ? `, ${q.busy} more left out while two were being transcribed` : ""}, $${q.dollars.toFixed(3)}${q.samples.length ? `, e.g. ${q.samples.map(t => JSON.stringify(t)).join(", ")}` : ""}`;
+    }).join("; ");
   }
 
   /* one line for the log: each speaker heard, most pieces first */
@@ -1492,6 +1540,8 @@ export class Session {
     this.transcript.close();
     const report = this.piecesReport();
     if (report) this.log?.info?.(`pieces by speaker: ${report}`);
+    /* the quiet test's line once its last side transcriptions are back (never holds the end up) */
+    if (this.quietTest) this.quietDone = Promise.allSettled([...this.probing]).then(() => this.log?.info?.(`quiet test: ${this.quietReport()}`)).catch(() => {});
     return this.status();
   }
 }

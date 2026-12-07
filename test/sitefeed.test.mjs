@@ -96,21 +96,93 @@ test("(lm-5) a 500 is a try-again, not a refusal", async () => {
   assert.equal(s.calls.at(-1).body.in_text, "hello");
 });
 
-test("(lm-6) the GM's switch off: still sent, but every 30 s, and every 3 s again once on", async () => {
+test("(lm-6) the GM's switch off: only the newest line, every 5 minutes; all of it every 3 s again once on; no end call unless names were marked", async () => {
+  let on = false;
+  const clock = { t: 0 }, log = logger();
+  const s = site(() => ({ status: 200, body: { on, changed: on ? 1 : 0 } })), f = make(s, { now: () => clock.t, log });
+  f.push({ text: "a", kind: "voice" });
+  await f.tick();
+  assert.equal(s.calls.length, 1);
+  for (const [t, text] of [[3000, "b"], [30000, "c"], [120000, "d"]]) { clock.t = t; f.push({ text, kind: "voice" }); await f.tick(); }
+  assert.equal(s.calls.length, 1, "nothing more inside 5 minutes");
+  assert.deepEqual(f.waiting, ["d"], "only the newest line is kept");
+  clock.t = 300000; await f.tick();
+  assert.equal(s.calls.length, 2);
+  assert.equal(s.calls[1].body.in_text, "d");
+  on = true;
+  clock.t = 600000; f.push({ text: "e", kind: "voice" }); await f.tick();
+  clock.t = 603000; f.push({ text: "f", kind: "voice" }); f.push({ text: "g", kind: "voice" }); await f.tick();
+  assert.deepEqual(s.calls.map(c => c.body.in_text).slice(2), ["e", "f\ng"], "on again: every line, every 3 s");
+  assert.equal(log.lines.filter(([, l]) => /off for this game/.test(l)).length, 1);
+  assert.equal(log.lines.filter(([, l]) => /on for this game again/.test(l)).length, 1);
+  /* off the whole session: what waits isn't sent at the end, and no end call (nothing was marked) */
+  const s2 = site(() => ({ status: 200, body: { on: false, changed: 0 } })), f2 = make(s2);
+  f2.push({ text: "x", kind: "voice" }); await f2.tick();
+  f2.push({ text: "y", kind: "voice" });
+  await f2.end();
+  assert.deepEqual(s2.calls.map(c => c.url.split("/").at(-1)), ["journal_heard"]);
+  /* turned off after names were marked: the end call clears them */
+  let on3 = true;
+  const s3 = site(() => ({ status: 200, body: { on: on3, changed: on3 ? 2 : 0 } })), f3 = make(s3);
+  f3.push({ text: "c", kind: "voice" }); await f3.tick();
+  on3 = false;
+  f3.push({ text: "d", kind: "voice" }); await f3.tick();
+  await f3.end();
+  assert.deepEqual(s3.calls.map(c => c.url.split("/").at(-1)), ["journal_heard", "journal_heard", "journal_heard_end"]);
+});
+
+test("(lm-17) while off, a line with \"journal\" in it brings checks 30 s and 2 minutes later; once on, no more", async () => {
   let on = false;
   const clock = { t: 0 };
   const s = site(() => ({ status: 200, body: { on, changed: 0 } })), f = make(s, { now: () => clock.t });
-  f.push({ text: "a", kind: "voice" });
-  await f.tick();
-  clock.t = 3000; f.push({ text: "b", kind: "voice" }); await f.tick();
-  assert.equal(s.calls.length, 1, "held while off");
-  clock.t = 30000; await f.tick();
+  f.push({ text: "a", kind: "voice" }); await f.tick();
+  clock.t = 10000; f.push({ text: "Can you turn the live Journals back on?", kind: "voice" }); await f.tick();
+  clock.t = 39000; await f.tick();
+  assert.equal(s.calls.length, 1, "not before 30 s");
+  clock.t = 40000; await f.tick();
   assert.equal(s.calls.length, 2);
-  assert.equal(s.calls[1].body.in_text, "b");
+  assert.match(s.calls[1].body.in_text, /Journals/);
+  clock.t = 60000; f.push({ text: "one sec", kind: "voice" }); await f.tick();
+  assert.equal(s.calls.length, 2, "no cue in that line");
+  clock.t = 130000; await f.tick();
+  assert.equal(s.calls.length, 3, "the 2-minute check");
   on = true;
-  clock.t = 60000; f.push({ text: "c", kind: "voice" }); await f.tick();
-  clock.t = 63000; f.push({ text: "d", kind: "voice" }); await f.tick();
+  clock.t = 140000; f.push({ text: "the journal is up", kind: "voice" }); await f.tick();
+  assert.equal(s.calls.length, 3, "a new cue: its check is 30 s later");
+  clock.t = 170000; await f.tick();
   assert.equal(s.calls.length, 4);
+  clock.t = 173000; f.push({ text: "b", kind: "voice" }); await f.tick();
+  assert.equal(s.calls.length, 5, "on again: every 3 s");
+});
+
+test("(lm-18) review 20: more \"journal\" lines don't push the checks back; lines said during a check that comes back on are all sent; a failure while off keeps the 5-minute pace", async () => {
+  let on = false, fail = false;
+  const clock = { t: 0 };
+  const s = site(() => fail ? { status: 500 } : { status: 200, body: { on, changed: 0 } }), f = make(s, { now: () => clock.t });
+  f.push({ text: "a", kind: "voice" }); await f.tick();
+  for (const t of [10000, 25000, 38000]) { clock.t = t; f.push({ text: `journal ${t}`, kind: "voice" }); await f.tick(); }
+  clock.t = 40000; await f.tick();
+  assert.equal(s.calls.length, 2, "the first cue's 30 s check still comes");
+  /* a check in flight that comes back on: what is said meanwhile is kept */
+  let release;
+  const s2calls = [];
+  const slow = { fetchImpl: async (url, opts) => { s2calls.push(JSON.parse(opts.body)); if (s2calls.length === 1) return { status: 200, ok: true, json: async () => ({ on: false }) }; if (s2calls.length === 2) await new Promise(r => { release = r; }); return { status: 200, ok: true, json: async () => ({ on: true }) }; } };
+  const c2 = { t: 0 }, f2 = make(slow, { now: () => c2.t });
+  f2.push({ text: "x", kind: "voice" }); await f2.tick();
+  c2.t = 300000; f2.push({ text: "y", kind: "voice" });
+  const going = f2.tick();
+  f2.push({ text: "z1", kind: "voice" }); f2.push({ text: "z2", kind: "voice" });
+  while (!release) await new Promise(r => setImmediate(r));
+  release(); await going;
+  c2.t = 303000; await f2.tick();
+  assert.equal(s2calls.at(-1).in_text, "z1\nz2");
+  /* a failure while off: still only every 5 minutes */
+  fail = true;
+  clock.t = 400000; f.push({ text: "c", kind: "voice" }); await f.tick();
+  assert.equal(s.calls.at(-1).body.in_text, "c", "the 5-minute check, failing");
+  const n = s.calls.length;
+  clock.t = 410000; f.push({ text: "b", kind: "voice" }); await f.tick();
+  assert.equal(s.calls.length, n, "not every 3 s after one failure");
 });
 
 test("(lm-7) the end sends what is waiting, then journal_heard_end with the key and game, once; a failing end never throws", async () => {

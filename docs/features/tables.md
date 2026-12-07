@@ -34,6 +34,7 @@ One folder per game table (server, channels, game, the answers switch, its own h
 - The session's speaker names, key terms (`services.keytermsOf`), house rules (`services.answer({ table })`) and transcript folder (`data/sessions/<table>/<date>/`) all come from its table; where she answers, "stop" is added to its key terms (0.2.1, `wake.md`). The legacy single table keeps `data/sessions/<date>/`.
 - The cost (0.2.1): `costsPublic(guild, table)` in the bot decides it (the table's `costs`, else the legacy table, else whether `guild.ownerId` is the bot's owner, from `client.application.fetch()`, asked once and kept); `end` posts `summaryText(s, { cost: false })` where it isn't public and sends `summaryText(s)` to the owner through `sendOut({ to: "owner" })`.
 - `Session({ listenOnly: true })`: `hearPiece` goes to `hearOnly` (transcribe, write the line, nothing else); `start` makes no "checking" clip and no floor; `textQuestion` replies `LISTEN_ONLY_REPLY`; `rejoined` writes only; the summary leaves out questions.
+- `quietTest` (2026-12-07): `true` passes `quietTest` to the session (session.md, "The quiet test"); any other value is off with a problem line.
 
 ## Checks
 - (tb-1) {unit} a table folder read; a broken or serverless `table.json` left out; an unreadable or missing switch, or a game other than Pathfinder 2e, listens only (`test/tables.test.mjs`).
@@ -67,6 +68,7 @@ One folder per game table (server, channels, game, the answers switch, its own h
 - (tb-30) {unit} `/angel join table:<name>`: that table's GM (the server's manager a player), folder and rules; typed questions, status and leave in the channel it was joined from stay with it; another table's channel can't end it (`test/tables.test.mjs`).
 - (tb-31) {unit} a table name not on this server, or only `byName` tables and no choice: she says why and doesn't join; the autocomplete offers this server's tables (`test/tables.test.mjs`).
 - (tb-33) {unit} review 17: a usual table naming the shared voice channel doesn't refuse a table picked by name; a `byName` table naming it doesn't refuse the usual join; names over 60 characters left out of the choice; folders differing only in case (`test/tables.test.mjs`).
+- (tb-34) {unit} `quietTest` true only when `true`; any other value off with a problem line (`test/tables.test.mjs`).
 - (tb-32) {live} on the owner's PC: `/angel join` offers the table choice; with the second game's table picked, the log says "picked by name", the transcript names its GM, and `/angel leave` in that channel ends it.
 - (tb-22) {live} at the next session on another owner's server: the session's thread ends with the summary and no cost, and the bot's owner gets the cost by direct message.
 

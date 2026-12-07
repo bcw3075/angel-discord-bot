@@ -827,3 +827,16 @@ test("(sh-2) a table's shared accounts are read; anything wrong is left out with
   assert.ok(t.problems.some(p => /"shared" for 223456789012345678 needs two or more names/.test(p)));
   assert.ok(t.problems.some(p => /tables\/two\/table.json: "shared" should be/.test(p)));
 });
+
+test("(tb-34) `quietTest` is read as true only when it is true; anything else is off with a problem line", () => {
+  const root = tmp(), problems = [];
+  makeTable(root, "on", { server: "111", game: "pf2e", quietTest: true });
+  makeTable(root, "unset", { server: "111", game: "pf2e" });
+  makeTable(root, "bad", { server: "111", game: "pf2e", quietTest: "yes" });
+  assert.equal(readTable(path.join(root, "on"), problems).quietTest, true);
+  assert.equal(readTable(path.join(root, "unset"), problems).quietTest, false);
+  assert.equal(problems.length, 0);
+  assert.equal(readTable(path.join(root, "bad"), problems).quietTest, false);
+  assert.equal(problems.length, 1);
+  assert.match(problems[0], /"quietTest" should be true or false/);
+});

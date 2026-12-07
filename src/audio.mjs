@@ -132,12 +132,14 @@ export function encodeWav(samples, rate = RATE_OUT) {
 }
 
 /* One piece of speech → WAV, or null with the reason when it's too short or too quiet to be worth transcribing. */
-export function packetsToWav(decoder, packets, { minUtteranceMs = 400, minLevelDb = -50 } = {}) {
+/* `probeDb` (the quiet test, 2026-12-05): a quiet piece within that many dB of the cut-off keeps its sound as `probe`,
+   so it can be transcribed on the side to see whether it held words; it still counts as quiet */
+export function packetsToWav(decoder, packets, { minUtteranceMs = 400, minLevelDb = -50, probeDb = 0 } = {}) {
   const durationMs = packets.length * 20;
   if (durationMs < minUtteranceMs) return { wav: null, durationMs, reason: "short" };
   const { pcm, bad } = decodePackets(decoder, packets);
   const mono = resample48to16(stereoToMono(pcm));
   const db = levelDb(mono);
-  if (db < minLevelDb) return { wav: null, durationMs, levelDb: db, reason: "quiet", badPackets: bad };
+  if (db < minLevelDb) return { wav: null, durationMs, levelDb: db, reason: "quiet", badPackets: bad, ...(probeDb > 0 && db >= minLevelDb - probeDb ? { probe: encodeWav(mono) } : {}) };
   return { wav: encodeWav(mono), durationMs, levelDb: db, badPackets: bad };
 }
