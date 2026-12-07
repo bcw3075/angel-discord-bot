@@ -11,7 +11,14 @@ import fs from "node:fs";
 import { addSecret } from "./log.mjs";
 
 export const SEND_EVERY_MS = 3000;
-/* the site turned live names off for the game: still sent, but slowly, so turning it on again is noticed */
+/* the GM has live names off for the game (the owner, 2026-12-07: "Angel should not still be trying to send them",
+   then "how would she then know if we turn it back on?"): only the newest line goes, this often, so turning it on is
+   still noticed during the session */
+export const CHECK_OFF_MS = 5 * 60 * 1000;
+/* ...and sooner when the table talks about it (the owner, 2026-12-07: "it would probably be spoken that we were going
+   to turn them back on"): a line with "journal" in it while off brings checks this long after it */
+export const CUE_CHECKS_MS = [30000, 120000];
+/* after five failures in a row (a wrong address, the site down): tried only this often */
 export const SEND_EVERY_OFF_MS = 30000;
 export const MAX_CALL_CHARS = 4000;
 /* the most kept for a later try while the site can't be reached; the oldest lines go first */
@@ -49,7 +56,7 @@ export function batches(lines, max = MAX_CALL_CHARS) {
 }
 
 export class SiteFeed {
-  constructor({ url, apikey, key, game, fetchImpl = fetch, log = null, every = SEND_EVERY_MS, everyOff = SEND_EVERY_OFF_MS,
+  constructor({ url, apikey, key, game, fetchImpl = fetch, log = null, every = SEND_EVERY_MS, everyOff = SEND_EVERY_OFF_MS, checkOff = CHECK_OFF_MS,
     now = Date.now, setTimer = setTimeout, clearTimer = clearTimeout, timeoutMs = CALL_TIMEOUT_MS }) {
     this.base = String(url).replace(/\/+$/, "");
     this.apikey = apikey;
@@ -59,12 +66,15 @@ export class SiteFeed {
     this.log = log;
     this.every = every;
     this.everyOff = everyOff;
+    this.checkOff = checkOff;
     this.now = now;
     this.setTimer = setTimer;
     this.clearTimer = clearTimer;
     this.timeoutMs = timeoutMs;
     this.waiting = [];
-    this.on = true;
+    /* the site said the GM has live names off for this game: only the newest line is kept, sent every CHECK_OFF_MS */
+    this.off = false;
+    this.cueChecks = []; /* times a "journal" line asked for a check while off */
     this.lastSent = 0;
     this.stopped = false;
     this.ended = false;
@@ -114,7 +124,15 @@ export class SiteFeed {
     if (this.stopped || this.ended || !line || line.kind === "angel" || line.role === "angel") return;
     const text = String(line.text ?? "").trim();
     if (!text) return;
-    this.waiting.push(text);
+    /* off: only the newest line is kept, for the next check */
+    if (this.off) {
+      /* a check under way may come back "on": what is said meanwhile is all kept for it (the cap below holds) */
+      if (this.sending) this.waiting.push(text);
+      else this.waiting = [text];
+      /* a plain substring test, nothing that can backtrack; checks already waiting aren't pushed back by more
+         "journal" lines (review 20) */
+      if (!this.cueChecks.length && text.toLowerCase().includes("journal")) this.cueChecks = CUE_CHECKS_MS.map(ms => this.now() + ms);
+    } else this.waiting.push(text);
     this.trim();
   }
 
@@ -138,9 +156,16 @@ export class SiteFeed {
   /* one round: send what is waiting, unless the site said "off" less than `everyOff` ago */
   async tick() {
     if (this.sending) return this.sending;
+    /* off with nothing to send: a cue that comes due now has nothing to check with, so it lapses */
+    if (this.off && !this.waiting.length) this.cueChecks = this.cueChecks.filter(t => t > this.now());
     if (this.stopped || !this.waiting.length || this.before) return;
-    /* off for the game, or failing again and again (a wrong address): every 30 s */
-    if ((!this.on || this.failures >= 5) && this.now() - this.lastSent < this.everyOff) return;
+    /* off for the game: one line every 5 minutes; failing again and again (a wrong address): every 30 s */
+    if (this.failures >= 5 && this.now() - this.lastSent < this.everyOff) return;
+    if (this.off) {
+      if (this.now() - this.lastSent < this.checkOff && !this.cueChecks.some(t => t <= this.now())) return;
+      /* this check covers any cue already due */
+      this.cueChecks = this.cueChecks.filter(t => t > this.now());
+    }
     this.sending = this.sendWaiting().finally(() => { this.sending = null; });
     return this.sending;
   }
@@ -157,12 +182,19 @@ export class SiteFeed {
       if (r.ok) {
         if (this.failures) this.log?.info?.(`live names: the site answers again (after ${this.failures} failed tr${this.failures === 1 ? "y" : "ies"})`);
         this.failures = 0;
-        const on = r.data?.on !== false;
-        if (on !== this.on) this.log?.info?.(on ? "live names: on for this game again" : "live names: the GM has them off for this game; sending every 30 s until they're on");
-        this.on = on;
         this.counts.calls++;
         this.counts.lines += parts[n].split("\n").length;
         this.counts.changed += Number(r.data?.changed) || 0;
+        const off = r.data?.on === false;
+        if (off !== this.off) this.log?.info?.(off ? "live names: the GM has them off for this game; only checking every 5 minutes with one line until they're on" : "live names: on for this game again");
+        this.off = off;
+        if (!off) this.cueChecks = [];
+        if (off) {
+          /* the rest of this round and anything newer: only the newest line waits for the next check */
+          const newest = this.waiting.at(-1) ?? parts.at(-1).split("\n").at(-1);
+          this.waiting = n < parts.length - 1 || this.waiting.length ? [newest] : [];
+          return;
+        }
         continue;
       }
       /* a wrong key or game (400, 401, 403) or a site without the call (404) */
@@ -193,9 +225,12 @@ export class SiteFeed {
     if (this.stopped) return;
     try { await this.sending; } catch { /* logged */ }
     try { await this.before; } catch { /* nothing */ }
-    if (!this.stopped && this.waiting.length) { try { await this.sendWaiting(); } catch { /* logged */ } }
+    if (!this.stopped && !this.off && this.waiting.length) { try { await this.sendWaiting(); } catch { /* logged */ } }
+    /* off: what waits was only kept for a check, so it isn't sent at the end */
     this.waiting = [];
     if (this.stopped) return;
+    /* off: the end is sent only if names were marked before the GM turned them off, so the site clears them */
+    if (this.off && !this.counts.changed) { this.log?.info?.(`live names: ${this.counts.calls} sends, ${this.counts.lines} lines, off for this game`); return; }
     try {
       const r = await this.call("journal_heard_end", { in_key: this.key, in_game: this.game });
       if (!r.ok) this.log?.warn?.(`live names: the site didn't take the end of the session (HTTP ${r.status}); it clears them itself after 30 minutes`);

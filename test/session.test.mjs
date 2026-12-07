@@ -391,6 +391,80 @@ test("a quiet piece just under the cut-off is counted as close to it", () => {
   assert.equal(s.piecesReport(), "Mira: 0 kept, 0 short, 2 quiet (1 close to the cut-off), 1 broken, 2 s skipped");
 });
 
+test("the quiet test: a near-cut-off quiet piece is transcribed on the side and counted; never in the transcript, never told to the hearing watch, paid for; off by default", async () => {
+  const sent = [];
+  const { s, voice, posted } = setup({ extra: { quietTest: true, stt: async (wav, opts) => { sent.push(opts); return { text: "maybe we should check the door", seconds: 1 }; } } });
+  const lines = [];
+  s.log = { ...s.log, info: l => lines.push(l) };
+  let watched = 0;
+  const realHearing = s.hearing;
+  s.hearing = Object.assign(Object.create(realHearing), { ok: () => { watched++; }, bad: () => { watched++; } });
+  await s.start();
+  const now = Date.now();
+  voice.emit("speech", { userId: "p1", packets: tonePackets(1, { amp: 0.0035 }), startedAt: now, final: true });
+  voice.emit("speech", { userId: "p1", packets: tonePackets(1, { amp: 0.0012 }), startedAt: now + 2000, final: true });
+  await settle();
+  assert.equal(sent.length, 1, "only the one near the cut-off");
+  assert.equal(s.transcript.lines.length, 0, "never written down");
+  assert.equal(watched, 0, "the hearing watch isn't told");
+  assert.equal(posted.length, 0, "nothing posted");
+  assert.ok(s.costs.stt > 0, "paid for");
+  assert.match(s.piecesReport(), /Mira: 0 kept, 0 short, 2 quiet \(1 close to the cut-off\)/, "still counted as quiet");
+  s.end();
+  await s.quietDone;
+  assert.deepEqual(lines.filter(l => l.startsWith("quiet test: ")), ['quiet test: Mira: 1 near the cut-off (1 s), 1 with words (6 words), $0.000, e.g. "maybe we should check the door"'.replace("$0.000", `$${s.costs.stt.toFixed(3)}`)]);
+  /* off by default: nothing is sent, no line */
+  const sent2 = [];
+  const b = setup({ extra: { stt: async () => { sent2.push(1); return { text: "x", seconds: 1 }; } } });
+  const lines2 = [];
+  b.s.log = { ...b.s.log, info: l => lines2.push(l) };
+  await b.s.start();
+  b.voice.emit("speech", { userId: "p1", packets: tonePackets(1, { amp: 0.0035 }), startedAt: Date.now(), final: true });
+  await settle();
+  b.s.end();
+  assert.equal(sent2.length, 0);
+  assert.equal(lines2.filter(l => l.startsWith("quiet test")).length, 0);
+});
+
+test("the quiet test line: no words, a failed side transcription, unknown members, long samples cut, three samples at most", async () => {
+  const replies = ["", "word ".repeat(30), "two", "three", "four"];
+  const { s } = setup({ extra: { quietTest: true, stt: async () => { const r = replies.shift(); if (r === undefined) throw new Error("down"); return { text: r, seconds: 1 }; } } });
+  assert.equal(s.quietReport(), "no quiet piece came near the cut-off");
+  const p = { wav: null, reason: "quiet", levelDb: -52, durationMs: 1000, probe: Buffer.from("RIFF") };
+  for (let i = 0; i < 6; i++) { s.tallyPiece("p1", p); await settle(); }
+  s.tallyPiece("gm", { ...p, probe: undefined });
+  await settle();
+  const r = s.quietReport();
+  assert.match(r, /^Mira: 6 near the cut-off \(6 s\), 4 with words \(33 words\), 1 not transcribed, \$\d\.\d{3}, e\.g\. "(word ){11}wo\.\.\.", "two", "three"$/);
+  s.speakerOf = () => ({ name: "Someone" });
+  assert.match(s.quietReport(), /^Someone \(p1\): /);
+});
+
+test("the quiet test (review 20): at most two side transcriptions at once, the rest counted as left out; a throw after the transcriber never escapes", async () => {
+  const waits = [];
+  const { s } = setup({ extra: { quietTest: true, stt: () => new Promise(r => waits.push(r)) } });
+  const p = { wav: null, reason: "quiet", levelDb: -52, durationMs: 1000, probe: Buffer.from("RIFF") };
+  for (let i = 0; i < 5; i++) s.tallyPiece("p1", p);
+  await settle();
+  assert.equal(waits.length, 2, "two at once");
+  for (const r of waits) r({ text: "hi", seconds: 1 });
+  await settle();
+  assert.match(s.quietReport(), /^Mira: 2 near the cut-off \(2 s\), 2 with words \(2 words\), 3 more left out while two were being transcribed, /);
+  const rejections = [];
+  const onRej = e => rejections.push(e);
+  process.on("unhandledRejection", onRej);
+  try {
+    s.sttCost = () => { throw new Error("bad cost"); };
+    s.tallyPiece("gm", p);
+    await settle();
+    waits.at(-1)({ text: "x", seconds: 1 });
+    await settle();
+    await sleep(20);
+  } finally { process.off("unhandledRejection", onRej); }
+  assert.equal(rejections.length, 0, "nothing unhandled");
+  assert.match(s.quietReport(), /Dana: 1 near the cut-off \(1 s\), 0 with words \(0 words\), 1 not transcribed/);
+});
+
 test("at the spending cap she stops, says so once, and pays for nothing more", async () => {
   const { s, voice, posted, gates } = setup({ heard: ["Angel, one?", "Angel, two?"], cfg: { maxSessionDollars: 0.00001 } });
   await s.start();

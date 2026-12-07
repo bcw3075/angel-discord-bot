@@ -96,8 +96,12 @@ export function readTable(dir, problems = []) {
       }
     }
   }
+  /* the quiet test (the owner, 2026-12-07): quiet pieces near the cut-off transcribed on the side and counted, never
+     written down; true or false only, anything else leaves it off */
+  const quietTest = raw.quietTest === true;
+  if (raw.quietTest !== undefined && typeof raw.quietTest !== "boolean") problems.push(`tables/${name}/${TABLE_FILE}: "quietTest" should be true or false, not ${JSON.stringify(raw.quietTest)}, so it is off`);
   return {
-    name, dir, server, channels, game, answers, keptBy, costs, site, byName, shared,
+    name, dir, server, channels, game, answers, keptBy, costs, site, byName, shared, quietTest,
     files: Object.fromEntries(Object.entries(FILE_NAMES).map(([k, f]) => [k, path.join(dir, f)])),
   };
 }

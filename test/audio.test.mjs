@@ -112,3 +112,19 @@ test("(vo-8) the decoder's sound is the same as the library's own wrapper gives 
   }
   theirs.delete(); ours.delete();
 });
+
+test("the quiet test: a quiet piece within probeDb of the cut-off keeps its sound as `probe`; one further under, or with no probeDb, doesn't", () => {
+  const d = createDecoder();
+  const near = packetsToWav(d, tonePackets(1, { amp: 0.0035 }), { minLevelDb: -50, probeDb: 6 });
+  const far = packetsToWav(d, tonePackets(1, { amp: 0.0012 }), { minLevelDb: -50, probeDb: 6 });
+  const off = packetsToWav(d, tonePackets(1, { amp: 0.0035 }), { minLevelDb: -50 });
+  d.delete();
+  assert.equal(near.reason, "quiet");
+  assert.equal(near.wav, null, "still skipped");
+  assert.ok(near.levelDb < -50 && near.levelDb >= -56, `near the cut-off (${near.levelDb.toFixed(1)})`);
+  assert.equal(near.probe?.toString("latin1", 0, 4), "RIFF");
+  assert.equal(far.reason, "quiet");
+  assert.ok(far.levelDb < -56, `further under (${far.levelDb.toFixed(1)})`);
+  assert.equal(far.probe, undefined);
+  assert.equal(off.probe, undefined);
+});
