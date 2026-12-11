@@ -47,7 +47,7 @@ The owner asked for an in-depth review of every project: bugs, poorly written co
 
 ### CR-1 (High): two sessions in the same minute share a transcript folder
 
-- **Status:** open.
+- **Status:** done 2026-12-11, 1f4d976 on branch claude/project-thread-syikjt (PR #13).
 - **Where:** `src/transcript.mjs:11` (`folderName`), `:24`, `:62-68` (`close`); the caller at `src/bot.mjs:525`.
 - **What is wrong:** the session folder's name is the start time to the minute. A leave and a join inside the same minute (a quick restart at the table, `/angel rejoin` gone wrong, a crash and restart) give the second session the first one's folder. `transcript.md` is appended to while both run, but when the second session ends, `close()` rewrites `transcript.md` from its own lines only. The first session's lines are gone from the readable file. `transcript.jsonl` still holds both.
 - **Why it matters:** the transcript is the session record. Losing lines without any message is the worst kind of fault for a record keeper, and it happens exactly when something already went wrong.
@@ -56,7 +56,7 @@ The owner asked for an in-depth review of every project: bugs, poorly written co
 
 ### CR-2 (High): the release steps are two releases behind the code
 
-- **Status:** open.
+- **Status:** in progress 2026-12-11, 1f4d976 (PR #13) (in part: the doc check passes and the feature index is regenerated; the gate, the version and the zip wait for the 0.2.2 release).
 - **Where:** `dist/angel-discord-bot.zip`; `package.json:3`; `docs/DEVELOPING.md:77-82` and `:89-106`; `README.md:114-117`; `docs/changes/0.2.1.md` (its opening lines say 0.2.0's release gate is still owed).
 - **What is wrong:**
   - The zip was last built at `6bdc7f3` on 2026-11-22. It lacks five modules that main now needs (`dm.mjs`, `hearing.mjs`, `outbox.mjs`, `sitefeed.mjs`, `tidy.mjs`), and 14 of the 23 source files it does hold differ from main.
@@ -69,7 +69,7 @@ The owner asked for an in-depth review of every project: bugs, poorly written co
 
 ### CR-3 (High): the README's network and privacy lines are out of date
 
-- **Status:** open.
+- **Status:** done 2026-12-11, 1f4d976 on branch claude/project-thread-syikjt (PR #13).
 - **Where:** `README.md:7-8` ("She only connects out to Discord, Claude, Deepgram and Archives of Nethys") and `README.md:123-126` ("Transcripts stay on this PC").
 - **What is wrong:** since 0.2.1 a table with a `site` sends the text of each line said at the table to that site as it is heard (`src/sitefeed.mjs:123-137`), and since the messages feature she sends and answers direct messages (`src/dm.mjs`, `src/outbox.mjs`). Both are described in `docs/features/livenames.md` and `docs/features/messages.md`, but the README, which is what a player or another owner reads, still says neither happens.
 - **Why it matters:** the privacy section is the promise made to the table. The README also tells the owner to tell her players before the first session; what she would tell them from this text is no longer the whole story.
@@ -78,7 +78,7 @@ The owner asked for an in-depth review of every project: bugs, poorly written co
 
 ### CR-4 (Medium): an answer never spoken is written down as said
 
-- **Status:** open.
+- **Status:** done 2026-12-11, 1f4d976 on branch claude/project-thread-syikjt (PR #13).
 - **Where:** `src/session.mjs:1047-1053`.
 - **What is wrong:** after an answer is ready, the transcript line for Angel and `lastSaid` are skipped only when the floor result is a refusal (`floor !== null && floor !== "go"`). When no clip ever reached the floor (she was stopped during the lookup, the voice call failed, `speak` is false, or the session ended meanwhile) `floor` is still `null`, so the answer is recorded as spoken. It can also be appended after `close()` has already rewritten the file.
 - **Why it matters:** the transcript says she said something nobody heard; `lastSaid` feeds the echo guard and the reply window, so the next few lines can be judged against words that were never spoken; a recap built from the transcript repeats the error.
@@ -87,7 +87,7 @@ The owner asked for an in-depth review of every project: bugs, poorly written co
 
 ### CR-5 (Medium): a stop followed by a short question drops the question
 
-- **Status:** open.
+- **Status:** done 2026-12-11, 1f4d976 on branch claude/project-thread-syikjt (PR #13).
 - **Where:** `src/wake.mjs:39-46` (`isStopRequest`); used at `src/session.mjs:532` and `:569`, and for typed lines at `src/bot.mjs:647`.
 - **What is wrong:** a line that starts with her name and a stop word counts as a pure stop when at most three words follow. "Angel, never mind, what's flanking?" and "Angel, stop. Grapple?" are both taken as a stop and nothing else: she stops, and the line returns before the question is looked at. With four words or more ("Angel, stop. What does stunned do?") the line goes on to the model check and the question is answered, as the comment at `:48-49` intends.
 - **Why it matters:** "never mind, ..." followed by the real question is a natural way to correct yourself, and short questions are the common ones at a table. The person gets silence and has to ask again.
@@ -96,7 +96,7 @@ The owner asked for an in-depth review of every project: bugs, poorly written co
 
 ### CR-6 (Medium): "I can hear again" while the transcriber is still down
 
-- **Status:** open.
+- **Status:** done 2026-12-11, 1f4d976 on branch claude/project-thread-syikjt (PR #13).
 - **Where:** `src/hearing.mjs:54-67` (`bad`), `:36-40` (`decoded`), `:113-120` (`back`).
 - **What is wrong:** the watch holds one trouble at a time. When a second kind starts on top of the first, the first one's kind is overwritten (`:63-66`). When the second kind then clears, `back()` clears everything, resets both failure counts and reports that hearing is back, although the first trouble is still going on. It takes three more failures before the first trouble is told again.
 - **Why it matters:** the whole point of the watch is that nobody plays for an hour thinking she is listening. A false "I can hear again" is the one message that must not be wrong.
@@ -105,7 +105,7 @@ The owner asked for an in-depth review of every project: bugs, poorly written co
 
 ### CR-7 (Medium): a damaged `spend.json` silently resets the day's spending
 
-- **Status:** open.
+- **Status:** done 2026-12-11, 1f4d976 on branch claude/project-thread-syikjt (PR #13).
 - **Where:** `src/bot.mjs:52`, `readJson` at `:755-757`.
 - **What is wrong:** `readJson` gives the fallback for any failure, including a file that exists but can't be parsed. For the spending ledger the fallback is an empty object, so a damaged file reads as "nothing spent today". The write side was made safe against half-written files (the comment at `:758-760` says exactly why), but the read side still treats damage as empty, and nothing is logged.
 - **Why it matters:** `maxDailyDollars` is the owner's protection against a runaway day. A damaged ledger turns it off for the rest of the day without a word.
@@ -114,7 +114,7 @@ The owner asked for an in-depth review of every project: bugs, poorly written co
 
 ### CR-8 (Medium): four small holes in the spending caps
 
-- **Status:** open.
+- **Status:** done 2026-12-11, 1f4d976 on branch claude/project-thread-syikjt (PR #13) (items 1 and 2; items 3 and 4 left: both err on the safe side).
 - **Where and what:**
   1. `src/session.mjs:1265-1274` (`makeReady`, her "I'm ready" line at a busy table) and `:255-274` (`probeQuiet`) make paid calls without asking `overCap()` first.
   2. `src/bot.mjs:603-608`: costs that arrive after a session ends are booked only through `answering.finally`. A transcription or a check still running that is not part of `answering` adds to the session's total after it was booked (`src/session.mjs:436` adds the transcriber's cost before it looks at `ended`), and that part never reaches `spend.json`.
@@ -153,7 +153,7 @@ The owner asked for an in-depth review of every project: bugs, poorly written co
 
 ### CR-12 (Medium): the README and feature docs have fallen behind the code
 
-- **Status:** open.
+- **Status:** done 2026-12-11, 1f4d976 on branch claude/project-thread-syikjt (PR #13) (the README, DEVELOPING layout and the two feature-doc counts; the reviewer's unverified wording in setup.md, wake.md and examples/tables/README.md not yet gone through).
 - **Where and what:**
   - `README.md:87-108` (settings): no mention of the outbox, direct replies, the hearing check or the shared-account hold; `hearingCheckMs` and `sharedHoldMs` are read (`src/session.mjs:110`, `:503`) but are in no default list and no doc of settings.
   - `README.md:77-85` (where things are kept): omits `secrets\`, `data\outbox\`, the places and contacts files, notes and conversations, `optout.json`, the lookup cache, `data\selftest\` and `data\voices\`.
@@ -170,7 +170,7 @@ The owner asked for an in-depth review of every project: bugs, poorly written co
 
 ### CR-13 (Low): a stop followed by "It's..." or "This..." loses the first word
 
-- **Status:** open.
+- **Status:** done 2026-12-11, 1f4d976 on branch claude/project-thread-syikjt (PR #13).
 - **Where:** `src/wake.mjs:61-62` (`afterStop`).
 - **What is wrong:** the words stripped after a stop include "it", "this" and "that". The test for a word boundary only checks that the next character is not a letter, so "It's a level 3 spell, what does it do?" becomes "'s a level 3 spell, what does it do?" and "This spell, how far does it reach?" becomes "spell, how far does it reach?".
 - **Suggested fix:** strip "that", "this" and "it" only when followed by a sentence end (they belong to "stop it", "stop that"), and treat an apostrophe as part of the word.
@@ -178,7 +178,7 @@ The owner asked for an in-depth review of every project: bugs, poorly written co
 
 ### CR-14 (Low): a held long question waits out the timer when the transcriber fails on its last piece
 
-- **Status:** open.
+- **Status:** done 2026-12-11, 1f4d976 on branch claude/project-thread-syikjt (PR #13).
 - **Where:** `src/session.mjs:434-437`.
 - **What is wrong:** `releaseHold` runs only when the transcription of the last piece resolves. When it fails, the held question is released by the long timer instead (about 42 seconds by a reviewer's reading), so the person waits most of a minute for an answer to a question she already has all but the tail of.
 - **Suggested fix:** release the hold in a `finally`, with what was heard so far.
@@ -186,7 +186,7 @@ The owner asked for an in-depth review of every project: bugs, poorly written co
 
 ### CR-15 (Low): a direct-message reply cut off at the token limit is sent as raw JSON
 
-- **Status:** open.
+- **Status:** done 2026-12-11, 1f4d976 on branch claude/project-thread-syikjt (PR #13).
 - **Where:** `src/dm.mjs:74-75` (`readReply`).
 - **What is wrong:** when the model's JSON can't be parsed, the text is used as the reply as it stands. A reply cut off at `max_tokens` is JSON without its end, so the contact is sent `{"reply": "...` as a message.
 - **Suggested fix:** when the text starts with `{` and doesn't parse, pull the `reply` string out of the partial JSON (the answer path already reads `say` out of unfinished JSON), or send a short "that got cut off, ask me again" line; check `stop_reason`.
@@ -194,7 +194,7 @@ The owner asked for an in-depth review of every project: bugs, poorly written co
 
 ### CR-16 (Low): async calls with no error handler
 
-- **Status:** open.
+- **Status:** done 2026-12-11, 1f4d976 on branch claude/project-thread-syikjt (PR #13).
 - **Where:** `src/bot.mjs:545`, `:709`, `:715` (`this.end(...)` called from an event handler or a timer, not awaited, no `.catch`); `src/bot.mjs:608` (`answering.finally(...)` with no `.catch` after it).
 - **What is wrong:** if `end` throws (a Discord call fails while posting the summary), the rejection is unhandled. `src/main.mjs:41` logs it as "unhandled:" and carries on, so the bot doesn't crash, but the session can be left half ended with only a log line to show for it.
 - **Suggested fix:** give every not-awaited call a `.catch(e => this.log.error(...))`; a one-line helper (`this.bg(promise, "what")`) keeps it tidy. A lint rule for floating promises would find the rest (CR-24).
@@ -202,7 +202,7 @@ The owner asked for an in-depth review of every project: bugs, poorly written co
 
 ### CR-17 (Low): the outbox overwrites same-named files, and its hourly limit is forgotten on restart
 
-- **Status:** open.
+- **Status:** done 2026-12-11, 1f4d976 on branch claude/project-thread-syikjt (PR #13).
 - **Where:** `src/outbox.mjs:82-91` (filing into `sent` and `failed`), `:61` (the hourly count).
 - **What is wrong:** a message file moved to `sent\` or `failed\` replaces an earlier one of the same name, so the record of the earlier message is lost. The count of messages sent this hour lives in memory only, so `Start Angel.cmd`'s restart-on-crash gives a fresh allowance each time.
 - **Suggested fix:** add the time to the filed name when it exists already; count the hour from the files in `sent\` (their times) instead of from memory.
@@ -210,7 +210,7 @@ The owner asked for an in-depth review of every project: bugs, poorly written co
 
 ### CR-18 (Low): settings read without a default or a floor
 
-- **Status:** open.
+- **Status:** in progress 2026-12-11, 1f4d976 (PR #13) (in part: `hearingCheckMs` and `sharedHoldMs` have defaults; the floors, `answerCacheTtl` and `maxAnswerTokens` left).
 - **Where and what:**
   - `src/session.mjs:110` (`hearingCheckMs ?? 15000`) and `:503` (`sharedHoldMs ?? 20000`): defaults live at the point of use, not in `src/config.mjs`.
   - `src/config.mjs:153`: the list of floors has none for `leaveWhenEmptySeconds`, `cutInHearMs`, `minUtteranceMs`, `echoGuardMs` or `minLevelDb`; a typo such as `0` or a string makes a zero-length timer or a `NaN` compare.
