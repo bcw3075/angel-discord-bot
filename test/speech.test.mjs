@@ -37,11 +37,11 @@ test("an Ogg Opus clip is read into its header and audio packets", () => {
 
 test("the voice request asks Deepgram for Ogg Opus with the chosen voice", async () => {
   const f = scriptedFetch([{ bytes: Buffer.from("OggS...") }, { status: 401, body: "Invalid credentials" }]);
-  const out = await synthesize("Hello there.", { apiKey: "dg", voice: "aura-2-luna-en", fetchImpl: f });
+  const out = await synthesize("Hello there.", { apiKey: "dg", voice: "aura-2-iris-en", fetchImpl: f });
   assert.equal(out.toString(), "OggS...");
   const u = new URL(f.calls[0].url);
   assert.equal(u.pathname, "/v1/speak");
-  assert.equal(u.searchParams.get("model"), "aura-2-luna-en");
+  assert.equal(u.searchParams.get("model"), "aura-2-iris-en");
   assert.equal(u.searchParams.get("encoding"), "opus");
   assert.equal(u.searchParams.get("container"), "ogg");
   assert.equal(f.calls[0].init.headers.Authorization, "Token dg");

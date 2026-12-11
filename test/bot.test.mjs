@@ -16,7 +16,7 @@ class FakeVoiceLink extends EventEmitter {
   static made = [];
   constructor(opts) { super(); this.opts = opts; this.ignored = []; this.left = false; FakeVoiceLink.made.push(this); }
   async join() { if (this.opts.channel.failJoin) throw new Error("Couldn't connect to the voice channel within 30 seconds."); }
-  speak() { return Promise.resolve(); }
+  speak(clips, { onStart } = {}) { onStart?.(); return Promise.resolve(); }
   stopSpeaking() { this.stopped = true; }
   inEchoWindow() { return false; }
   ignore(id) { this.ignored.push(id); }
@@ -685,4 +685,46 @@ test("(dc-15) end to end: the sound stops making sense, and the starter gets the
   assert.ok(w.sent.some(m => /rejoined the voice channel/.test(m.content)));
   assert.ok(!dms.some(d => /dropped out/.test(d)), "her own mending rejoin isn't a second message");
   clearInterval(bot.bookTimer);
+});
+
+test("dc-16: a damaged spend.json counts the day as at its cap, is kept aside and said; a byte-order mark still reads (code review CR-7)", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "angel-b-"));
+  const day = new Date(); const pad = n => String(n).padStart(2, "0");
+  const today = `${day.getFullYear()}-${pad(day.getMonth() + 1)}-${pad(day.getDate())}`;
+  const make = log => { const b = new AngelBot({ cfg: { ...DEFAULTS, maxDailyDollars: 10 }, log, services: {}, dataDir: dir, speakersFile: path.join(dir, "speakers.json"), VoiceLinkClass: FakeVoiceLink }); clearInterval(b.bookTimer); return b; };
+  /* a whole file saved by Notepad with a byte-order mark */
+  fs.writeFileSync(path.join(dir, "spend.json"), "﻿" + JSON.stringify({ day: today, dollars: 4.9 }));
+  let bot = make(quiet);
+  assert.ok(Math.abs(bot.spentToday() - 4.9) < 1e-9, "a BOM is not damage");
+  /* the same file cut short */
+  fs.writeFileSync(path.join(dir, "spend.json"), `{"day": "${today}", "dollars": 4.`);
+  const errors = [];
+  bot = make({ ...quiet, error: m => errors.push(String(m)) });
+  assert.equal(bot.dailyOver(), true, "fail closed: the day counts as spent");
+  assert.equal(errors.length, 1);
+  assert.match(errors[0], /spend\.json can't be read/);
+  assert.ok(fs.existsSync(path.join(dir, "spend.json.bad")), "kept aside");
+  assert.equal(bot.fileProblems.length, 1, "the owner is told once she is logged in");
+  /* written back whole: the next start reads the same, with no new warning */
+  errors.length = 0;
+  bot = make({ ...quiet, error: m => errors.push(String(m)) });
+  assert.equal(bot.dailyOver(), true);
+  assert.equal(errors.length, 0);
+});
+
+test("dc-17: /angel optout that can't be saved says so instead of 'Done' alone, and is tried again (security note ABS-4)", async () => {
+  const w = world(), { bot } = makeBot();
+  const errors = [];
+  bot.log = { ...quiet, error: m => errors.push(String(m)) };
+  bot.sendOut = async () => ({});
+  fs.mkdirSync(bot.optoutFile, { recursive: true }); /* a folder where the file should be: every write fails */
+  const out = interaction(w, "optout");
+  await bot.onInteraction(out);
+  assert.match(out.replies[0].content, /won't transcribe your voice/);
+  assert.match(out.replies[0].content, /couldn't save this/);
+  assert.equal(errors.length, 1);
+  assert.equal(bot.optoutUnsaved, true);
+  fs.rmdirSync(bot.optoutFile);
+  assert.equal(bot.saveOptout(), true);
+  assert.deepEqual(JSON.parse(fs.readFileSync(bot.optoutFile, "utf8")), ["p1"]);
 });

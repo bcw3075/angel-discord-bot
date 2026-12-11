@@ -1044,13 +1044,30 @@ export class Session {
     await line.catch(e => this.log.warn(`speaking failed: ${e.message}`));
     /* in the transcript at the moment she began to say it (after a wait for a gap, when the gap came); not at all when
        she never got to say it */
+    /* a refusal from the floor, or no clip of the answer ever began to play (stopped during the lookup, the voice
+       failed, `speak` off, the session ended meanwhile): not said aloud (code review CR-4). Before, only the floor's
+       refusal counted, so an answer nobody heard was written down as said and fed the echo guard. */
     const unsaid = floor !== null && floor !== "go";
-    /* what she really said for it, for the echo check: her reaction and her "I'm ready", not the answer (review 3) */
-    if (unsaid) this.lastSaid = [ackText, qc.cutIn].filter(Boolean).join(" ") || saidBefore;
-    if (!unsaid) {
-      this.transcript.add({ at: floor === "go" && floorAt && floorAt > (times.written ?? 0) ? floorAt : (times.written ?? this.now()), speaker: "Angel", role: "angel", text: heard, kind: "angel" });
-      this.lastSaid = heard;
-    }
+    /* code review CR-4: an answer goes into the transcript as said only once a clip of it really began to play
+       (`times.voice`), never after the session's end (the transcript was closed and rewritten then); one that was
+       only written is kept as written only; before, any answer the floor hadn't refused was recorded as said */
+    const saidAt = floor === "go" && floorAt && floorAt > (times.written ?? 0) ? floorAt : (times.written ?? this.now());
+    let recorded = false;
+    const recordSaid = () => {
+      if (recorded || this.ended || times.voice == null) return;
+      recorded = true;
+      this.transcript.add({ at: saidAt, speaker: "Angel", role: "angel", text: heard, kind: "angel" });
+    };
+    const writtenOnly = () => {
+      if (recorded || this.ended || !posted || times.voice != null || this.stoppedSince(saidAt)) return;
+      recorded = true;
+      this.transcript.add({ at: saidAt, speaker: "Angel", role: "angel", text: heard, kind: "angel", typed: true });
+    };
+    /* what she really said for it, for the echo check: her reaction and her "I'm ready", not the answer (review 3);
+       the answer itself when it is on its way out (still queued behind another answer counts) */
+    if (unsaid || (times.voice == null && !lastPlayed)) this.lastSaid = [ackText, qc.cutIn].filter(Boolean).join(" ") || saidBefore;
+    else this.lastSaid = heard;
+    if (!unsaid) recordSaid();
     const since = t => (t == null ? "n/a" : `${((t - began) / 1000).toFixed(1)} s`);
     /* the silences between the clips of this answer, so a choppy-sounding one can be told apart: a long gap is a
        sentence whose voice wasn't ready yet, a short one is the join between clips (Rhea, 2026-11-15) */
@@ -1099,8 +1116,11 @@ export class Session {
     if (!lastPlayed) {
       if (this.cfg.speak) startLog();
       if (quiet && !this.stoppedSince(at)) await post();
+      writtenOnly();
       return;
     }
+    /* queued behind another answer: recorded once it has played, if it did */
+    if (!recorded) Promise.resolve(lastPlayed).then(() => { recordSaid(); writtenOnly(); }, () => writtenOnly());
     /* the person she answered may reply without her name, from when this answer ends (the limit is set above) */
     Promise.resolve(lastPlayed).then(() => {
       startLog();

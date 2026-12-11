@@ -16,7 +16,8 @@ export class Transcript {
     /* told of each line as it is added (0.2.1: the live names sent to a table's site); never allowed to stop the add */
     this.onLine = typeof onLine === "function" ? onLine : null;
     this.startedAt = startedAt;
-    this.dir = dir;
+    this.dir = dir ? freshDir(dir) : null;
+    dir = this.dir;
     if (dir) {
       fs.mkdirSync(dir, { recursive: true });
       this.md = path.join(dir, "transcript.md");
@@ -26,9 +27,11 @@ export class Transcript {
   }
 
   /* kind: "voice" (said), "text" (typed), "angel" (Angel's answer) */
-  add({ at = Date.now(), end = null, userId = null, speaker, role = "player", text, kind = "voice" }) {
+  add({ at = Date.now(), end = null, userId = null, speaker, role = "player", text, kind = "voice", typed = false }) {
     /* one line each: a typed message with line breaks could otherwise look like several lines, one of them "the GM's" */
     const line = { at, userId, speaker, role, text: String(text).replace(/\s+/g, " ").trim(), kind };
+    /* an answer of hers that was only written, never said aloud (code review CR-4) */
+    if (typed && kind === "angel") line.typed = true;
     /* when the piece of speech ended (it began at `at`): what tidy() measures the gap to the next piece from */
     if (Number.isFinite(end) && end >= at) line.end = end;
     if (!line.text) return null;
@@ -142,7 +145,17 @@ export function readable(head, lines) {
   return `${head}\n\n${note}${t.lines.map(l => `[${clock(l.at)}] ${label(l)}: ${l.text}`).join("\n")}\n`;
 }
 
+/* A session folder is named by its start to the minute, so a second session started in the same minute (a quick leave
+   and join, a crash and restart) would share the first one's folder, and its close() would rewrite transcript.md
+   from its own lines only (code review CR-1). A folder that already holds a transcript gets a fresh one beside it:
+   2026-12-11_1930, then 2026-12-11_1930_2, _3... */
+export function freshDir(dir) {
+  const used = d => fs.existsSync(path.join(d, "transcript.md")) || fs.existsSync(path.join(d, "transcript.jsonl"));
+  if (!used(dir)) return dir;
+  for (let n = 2; ; n++) if (!used(`${dir}_${n}`)) return `${dir}_${n}`;
+}
+
 function label(l) {
-  if (l.kind === "angel") return "Angel";
+  if (l.kind === "angel") return l.typed ? "Angel (written only)" : "Angel";
   return l.role === "GM" ? `${l.speaker} (GM)` : l.speaker;
 }

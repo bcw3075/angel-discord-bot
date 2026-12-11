@@ -11,7 +11,7 @@ import { Transcript, folderName } from "./transcript.mjs";
 import { feedFor } from "./sitefeed.mjs";
 import { typedAnswer, shortQuestion } from "./answer.mjs";
 import { isStopRequest } from "./wake.mjs";
-import { readSpeakers, writeSpeakers, DATA_DIR, LOCAL_FILES } from "./config.mjs";
+import { readSpeakers, writeSpeakers, readText, DATA_DIR, LOCAL_FILES } from "./config.mjs";
 import { loadTables, pickTable, tableChoices, namedBy, onServer, pinServers, describeTable, TABLES_DIR } from "./tables.mjs";
 import { inviteUrl } from "./setup.mjs";
 import { Outbox, placesOf } from "./outbox.mjs";
@@ -46,10 +46,25 @@ export class AngelBot {
     this.warnedTables = new Set();
     this.sessions = new Map(); /* guildId → { session, voiceChannelId, textChannel, emptyTimer } */
     this.joining = new Set();  /* guildIds with a /angel join still connecting */
+    /* files that exist but can't be read are never taken as empty without a word (code review CR-7): each is kept
+       aside as <name>.bad, logged, and told to the owner once she is logged in */
+    this.fileProblems = [];
+    const damaged = (file, what) => e => {
+      let kept = "";
+      try { fs.copyFileSync(file, `${file}.bad`); kept = ` A copy is kept as ${path.basename(file)}.bad.`; } catch { /* the log line still says it */ }
+      const text = `${path.basename(file)} can't be read (${e.message}): ${what}.${kept}`;
+      this.log.error(text);
+      this.fileProblems.push(text);
+    };
     this.optoutFile = path.join(dataDir, "optout.json");
-    this.optout = new Set(readJson(this.optoutFile, []));
+    const optout = readJson(this.optoutFile, [], damaged(this.optoutFile, "who opted out of being transcribed is unknown until it's fixed, so please look at it before the next session"));
+    this.optout = new Set(Array.isArray(optout) ? optout.filter(x => typeof x === "string") : []);
     this.spendFile = path.join(dataDir, "spend.json");
-    this.ledger = readJson(this.spendFile, {});
+    let ledgerDamaged = false;
+    this.ledger = readJson(this.spendFile, {}, e => { ledgerDamaged = true; damaged(this.spendFile, "today counts as already at the daily cap (fail closed) until tomorrow or until it's fixed")(e); });
+    if (!this.ledger || typeof this.ledger !== "object" || Array.isArray(this.ledger)) this.ledger = {};
+    /* a damaged ledger: the day's spending is unknown, so the day counts as spent (code review CR-7) */
+    if (ledgerDamaged) { this.ledger = { day: today(), dollars: Number(cfg.maxDailyDollars) || 0, damaged: true }; writeJson(this.spendFile, this.ledger); }
     /* live sessions' totals are written every minute; a process that died with sessions running left them there:
        they count for the day they were written */
     if (this.ledger.live && typeof this.ledger.live === "object") {
@@ -121,6 +136,7 @@ export class AngelBot {
     if (!tables.legacy && !mine.length) this.log.warn("none of the tables in tables/ is on a server I'm in, so /angel is registered nowhere");
     for (const g of mine) await this.register(g);
     this.startOutbox(client, guilds);
+    for (const text of this.fileProblems.splice(0)) this.sendOut({ to: "owner", text: `⚠️ ${text}` }).catch(e => this.log.warn(`couldn't tell the owner about a damaged file: ${e.message}`));
   }
 
   /* approved messages from a Claude chat (src/outbox.mjs); data/places.json tells that chat where she can post */
@@ -260,6 +276,17 @@ export class AngelBot {
   sameTable(live, table) { return !!live && !!table && live.table.name === table.name && live.table.dir === table.dir; }
 
   /* ---- spending: a cap per session (in Session) and one per day for everything ---- */
+  /* optout.json written; false when it couldn't be (logged, and the owner told once until a write works again) */
+  saveOptout() {
+    const ok = writeJson(this.optoutFile, [...this.optout], e => {
+      this.log.error(`couldn't save optout.json (${e.message}): the opt-outs hold until a restart and are tried again`);
+      if (!this.warnedOptout) { this.warnedOptout = true; this.sendOut({ to: "owner", text: `⚠️ I couldn't save optout.json (${e.message}). Opt-outs hold until I restart; I'll keep trying.` }).catch(() => {}); }
+    });
+    this.optoutUnsaved = !ok;
+    if (ok) this.warnedOptout = false;
+    return ok;
+  }
+
   ledgerToday() {
     if (this.ledger.day !== today()) this.ledger = { day: today(), dollars: 0 };
     this.ledger.dollars = Number(this.ledger.dollars) || 0;
@@ -370,8 +397,11 @@ export class AngelBot {
       const out = !this.optout.has(i.user.id);
       if (out) { this.optout.add(i.user.id); live?.session.voice.ignore(i.user.id); }
       else this.optout.delete(i.user.id);
-      writeJson(this.optoutFile, [...this.optout]);
-      return i.reply({ content: out ? "Done: I won't transcribe your voice. Typed questions still work. `/angel optout` again to undo." : "I'll transcribe your voice again.", ...EPHEMERAL });
+      /* a write that fails is said, not hidden behind "Done" (security note ABS-4): it holds for this run, is tried
+         again at the next change and at every session's end, and the owner is told */
+      const saved = this.saveOptout();
+      const unsaved = saved ? "" : "\n-# (I couldn't save this to disk just now, so it holds until I restart. I'll keep trying, and I've told my owner.)";
+      return i.reply({ content: (out ? "Done: I won't transcribe your voice. Typed questions still work. `/angel optout` again to undo." : "I'll transcribe your voice again.") + unsaved, ...EPHEMERAL });
     }
     if (sub === "iam") {
       /* brackets and parentheses are dropped, so nobody can make their line read "(GM)" */
@@ -594,6 +624,7 @@ export class AngelBot {
     if (!live) return;
     this.sessions.delete(guildId);
     clearTimeout(live.emptyTimer);
+    if (this.optoutUnsaved) this.saveOptout(); /* an opt-out that couldn't be saved is tried again (ABS-4) */
     const s = live.session.end();
     /* the site clears this table's live names; not waited for, so the summary never waits on the site */
     if (live.feed) {
@@ -752,8 +783,14 @@ export function cleanName(name) {
   return String(name ?? "").replace(/[()[\]{}<>]/g, "").replace(/\s+/g, " ").trim();
 }
 
-function readJson(file, fallback) {
-  try { return JSON.parse(fs.readFileSync(file, "utf8")); } catch { return fallback; }
+/* A JSON file as Notepad may save it (a byte-order mark, or UTF-16: `readText`). No file is the fallback; a file that
+   exists but can't be read or parsed is the fallback too, but `onDamaged` is told (code review CR-7: a damaged
+   spend.json read silently as "nothing spent today") */
+function readJson(file, fallback, onDamaged = null) {
+  let text;
+  try { text = readText(file); }
+  catch (e) { if (e.code !== "ENOENT") onDamaged?.(e); return fallback; }
+  try { return JSON.parse(text); } catch (e) { onDamaged?.(e); return fallback; }
 }
 /* Written whole to a file beside it, then swapped in, so a crash mid-write can't leave half a file (which would
    read as an empty one and reset the day's spending). A write that fails (a virus scanner or a sync tool holding the

@@ -116,11 +116,25 @@ test("(hr-1) trouble of the other kind on top of one already told is told as its
   for (let i = 0; i < 8; i++) w.bad("decode", "broken");
   assert.deepEqual(kinds(), ["trouble:transcriber", "trouble:decode"]);
   w.decoded();
-  assert.equal(kinds().at(-1), "back:decode");
+  /* the transcriber is still down under it: no "back" (code review CR-6; this test said "back:decode" before) */
+  assert.equal(kinds().at(-1), "trouble:decode");
+  assert.equal(w.trouble.kind, "transcriber");
 });
 
 test("(hr-6) a callback that throws doesn't break the watch", () => {
   const w = new HearingWatch({ onTrouble: () => { throw new Error("boom"); } });
   for (let i = 0; i < 3; i++) w.bad("decode");
   assert.equal(w.trouble.kind, "decode");
+});
+
+test("(hr-23) decode trouble on top of transcriber trouble: a piece that decodes again doesn't say 'back' while the transcriber is still down (code review CR-6)", () => {
+  const { w, clock, kinds } = watch();
+  w.bad("transcriber"); w.bad("transcriber"); w.bad("transcriber");
+  clock.t += 1000; w.bad("decode"); w.bad("decode"); w.bad("decode");
+  assert.deepEqual(kinds(), ["trouble:transcriber", "trouble:decode"]);
+  clock.t += 1000; w.decoded();
+  assert.deepEqual(kinds(), ["trouble:transcriber", "trouble:decode"], "no 'back' yet");
+  assert.equal(w.trouble?.kind, "transcriber", "the transcriber's trouble is the one held");
+  clock.t += 1000; w.ok();
+  assert.deepEqual(kinds(), ["trouble:transcriber", "trouble:decode", "back:transcriber"], "back once the transcriber answers");
 });

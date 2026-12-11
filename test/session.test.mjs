@@ -9,7 +9,7 @@ import { tonePackets, sleep } from "./helpers.mjs";
 
 class FakeVoice extends EventEmitter {
   constructor() { super(); this.spoken = []; this.stops = 0; this.left = false; this.echo = false; this.ignored = []; }
-  speak(clips) { this.spoken.push(...clips); return Promise.resolve(); }
+  speak(clips, { onStart } = {}) { onStart?.(); this.spoken.push(...clips); return Promise.resolve(); }
   stopSpeaking() { this.stops++; }
   inEchoWindow() { return this.echo; }
   ignore(id) { this.ignored.push(id); }
@@ -1309,4 +1309,41 @@ test("(sh-8) where she answers, a shared account is heard as one person as befor
   await settle();
   assert.equal(asked.diarize, undefined);
   assert.deepEqual(s.transcript.lines.map(l => l.speaker), ["Mira"]);
+});
+
+test("se-24: an answer whose voice failed is in the transcript as written only, not as said, and is not what she 'last said' (code review CR-4)", async () => {
+  const { s, voice, posted } = setup({ heard: ["Angel, what does grabbed do?"] });
+  s.tts = async () => { throw new Error("Deepgram is down"); };
+  await s.start();
+  speech(voice, "p1");
+  await settle(); await s.answering;
+  assert.equal(voice.spoken.length, 0);
+  assert.ok(posted.length >= 1, "the written answer is posted");
+  const mine = s.transcript.lines.filter(l => l.kind === "angel");
+  assert.equal(mine.length, 1);
+  assert.equal(mine[0].typed, true, "marked written only");
+  assert.notEqual(s.lastSaid, mine[0].text, "the echo guard isn't told she said it");
+  /* the same answer spoken: recorded as said */
+  const ok = setup({ heard: ["Angel, what does grabbed do?"] });
+  await ok.s.start();
+  speech(ok.voice, "p1");
+  await settle(); await ok.s.answering;
+  const said = ok.s.transcript.lines.filter(l => l.kind === "angel");
+  assert.equal(said.length, 1);
+  assert.equal(said[0].typed, undefined);
+});
+
+test("se-24: an answer that comes back after the session ended adds nothing to the transcript (code review CR-4)", async () => {
+  let release;
+  const { s, voice } = setup({ heard: ["Angel, what does grabbed do?"], extra: { answer: async () => { await new Promise(r => { release = r; }); return { say: "Late answer.", sources: [], dollars: 0.01 }; } } });
+  await s.start();
+  speech(voice, "p1");
+  await settle();
+  const before = s.transcript.lines.length;
+  s.end();
+  release();
+  await s.answering?.catch(() => {});
+  await settle();
+  assert.equal(s.transcript.lines.filter(l => l.kind === "angel").length, 0);
+  assert.equal(s.transcript.lines.length, before);
 });

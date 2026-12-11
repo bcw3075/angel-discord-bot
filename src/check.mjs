@@ -131,10 +131,10 @@ async function voices(cfg) {
       console.log(`  ${short}.mp3${v === cfg.ttsVoice ? "  (her voice now)" : ""}`);
     } catch (e) { console.log(`  ${v}: ${e.message}`); }
   }
-  console.log(`\nNow: ${cfg.ttsVoice}. To change it: npm run voices -- --set luna (any name above), then restart Angel.`);
+  console.log(`\nNow: ${cfg.ttsVoice}. To change it: npm run voices -- --set iris (any name above), then restart Angel.`);
 }
 
-/* `npm run voices -- --set luna`, or `--set-env` to read the name from the V variable (Choose Voice.cmd: a typed
+/* `npm run voices -- --set iris`, or `--set-env` to read the name from the V variable (Choose Voice.cmd: a typed
    name never goes through cmd's command line). Only a voice whose sample was saved, so one Deepgram refused can't
    be chosen. Exit 2 for a name that isn't a voice, so the .cmd asks again. */
 function setVoice(cfg, name) {

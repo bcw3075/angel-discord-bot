@@ -96,11 +96,11 @@ test("a broken speakers.json is reported, not silently treated as empty when abo
 
 test("setup saves the settings she can change, but not models and prices, so a new release's reach her", () => {
   const dir = tmp(), f = path.join(dir, "config.json");
-  saveConfig({ ...DEFAULTS, discordToken: "t", ttsVoice: "aura-2-luna-en" }, f);
+  saveConfig({ ...DEFAULTS, discordToken: "t", ttsVoice: "aura-2-iris-en" }, f);
   const saved = JSON.parse(fs.readFileSync(f, "utf8"));
   for (const k of ["answerModel", "gateModel", "sttModel", "prices", "deepgramPrices", "aonUserAgent"]) assert.equal(k in saved, false, k);
   assert.equal(saved.discordToken, "t");
-  assert.equal(saved.ttsVoice, "aura-2-luna-en");
+  assert.equal(saved.ttsVoice, "aura-2-iris-en");
   assert.equal(saved.speak, true, "everyday settings are in the file to edit");
   saveConfig({ ...DEFAULTS, answerModel: "claude-opus-5-5", prices: { ...DEFAULTS.prices, "claude-opus-5-5": [1, 1, 1, 1] } }, f);
   const again = JSON.parse(fs.readFileSync(f, "utf8"));
@@ -267,10 +267,10 @@ test("setup asks again for a key that looks wrong instead of saving it, and Ente
 });
 
 test("the voice chooser knows the voices by short name", () => {
-  assert.equal(VOICES.length, 24);
+  assert.equal(VOICES.length, 23);
   assert.ok(VOICES.includes("aura-2-thalia-en"), "the default is among them");
-  assert.equal(voiceFromName("Luna"), "aura-2-luna-en");
-  assert.equal(voiceFromName(" luna.mp3 "), "aura-2-luna-en");
+  assert.equal(voiceFromName("Iris"), "aura-2-iris-en");
+  assert.equal(voiceFromName(" iris.mp3 "), "aura-2-iris-en");
   assert.equal(voiceFromName("aura-2-hera-en"), "aura-2-hera-en");
   assert.equal(voiceFromName("zeus"), "");
   assert.equal(voiceFromName(""), "");

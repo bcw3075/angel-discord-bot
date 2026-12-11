@@ -279,3 +279,21 @@ test("(wk-9) the 'was that for me?' check cut off: a whole verdict before the cu
 test("(wk-3) talk about her commands is not for her (live round 2026-11-16: 'So slash angel space I m' woke her)", () => {
   assert.match(GATE_SYSTEM, /when they talk about her commands \("type slash angel join", "do \/angel iam and your name"/);
 });
+
+test("wk-19: a stop followed by a short question is not a pure stop, and the question keeps its first word (code review CR-5, CR-13)", () => {
+  for (const line of ["Angel, never mind, what's flanking?", "Angel, stop. Grapple?", "Angel, stop, how does it work", "Angel, enough, can I flank"]) {
+    assert.equal(isStopRequest(line), false, line);
+  }
+  for (const line of ["Angel, stop", "Angel, stop please", "okay Angel, that's enough, thanks", "Angel, stop it.", "Angel, never mind, forget it"]) {
+    assert.equal(isStopRequest(line), true, line);
+  }
+  assert.equal(afterStop("Angel, never mind, what's flanking?"), "what's flanking?");
+  assert.equal(afterStop("Angel, stop. It's a level 3 spell, what does it do?"), "It's a level 3 spell, what does it do?");
+  assert.equal(afterStop("Angel, stop. This spell, how far does it reach?"), "This spell, how far does it reach?");
+  assert.equal(afterStop("Angel, stop it. What does stunned do?"), "What does stunned do?");
+  assert.equal(afterStop("Angel, never mind that, how does flanking work?"), "how does flanking work?");
+  const odd = "Angel, stop " + "do ".repeat(30) + "'".repeat(5000);
+  const t = Date.now();
+  isStopRequest(odd); afterStop(odd);
+  assert.ok(Date.now() - t < 50, "fast on odd text");
+});

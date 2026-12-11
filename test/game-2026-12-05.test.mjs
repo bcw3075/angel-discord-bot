@@ -11,7 +11,7 @@ import { tonePackets, sleep } from "./helpers.mjs";
 class FakeVoice extends EventEmitter {
   constructor() { super(); this.spoken = []; this.stops = 0; this.speakMs = 0; this.periods = []; this.cut = null; }
   /* with speakMs set, each clip takes that long and is in her own speech; stopSpeaking ends it early, as live */
-  speak(clips) {
+  speak(clips, { onStart } = {}) { onStart?.();
     this.spoken.push(...clips.map(String));
     if (!this.speakMs) return Promise.resolve();
     const p = [Date.now(), null];

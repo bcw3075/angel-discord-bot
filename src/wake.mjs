@@ -42,8 +42,13 @@ export function isStopRequest(text) {
   if (STOP_TAIL.test(t) || STOP_MISHEARD.test(t)) return true;
   const m = STOP_HEAD.exec(t);
   if (!m) return false;
-  return (t.slice(m[0].length).match(/[a-z0-9']+/gi) ?? []).length <= 3;
+  const tail = t.slice(m[0].length);
+  /* a short question after the stop is still a question: "Angel, never mind, what's flanking?", "Angel, stop.
+     Grapple?" go on to the model check, which stops her and then answers (code review CR-5) */
+  if (tail.includes("?") || TAIL_QUESTION.test(tail)) return false;
+  return (tail.match(/[a-z0-9']+/gi) ?? []).length <= 3;
 }
+const TAIL_QUESTION = /(?:^|[^a-z'])(?:what|what's|whats|how|why|who|where|when|which|does|do|can|could|is|are|should|would)(?![a-z'])/i;
 
 /* "Angel, stop. What does stunned do?" → "What does stunned do?": their own words after the stop, or "" when the
    line doesn't begin with a stop */
@@ -59,7 +64,13 @@ export function afterStop(text) {
     while (i < rest.length && " ,.!?;:-".includes(rest[i])) i++;
     rest = rest.slice(i);
     for (const word of ["please", "thanks", "thank you", "now", "okay", "ok", "that", "this", "it"]) {
-      if (rest.toLowerCase().startsWith(word) && !/[a-z]/i.test(rest[word.length] ?? "")) { rest = rest.slice(word.length); again = true; break; }
+      /* "that", "this" and "it" belong to the stop ("stop it", "stop that") only when the sentence ends there:
+         "It's a level 3 spell..." and "This spell, how far..." keep their first word (code review CR-13); an
+         apostrophe is part of the word */
+      const after = rest[word.length] ?? "";
+      if (!rest.toLowerCase().startsWith(word) || /[a-z'’]/i.test(after)) continue;
+      if (["that", "this", "it"].includes(word) && !/^\s*(?:[.,!;]|$)/.test(rest.slice(word.length))) continue;
+      rest = rest.slice(word.length); again = true; break;
     }
   }
   return rest.trim();

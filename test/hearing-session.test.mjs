@@ -11,7 +11,7 @@ import { tonePackets, sleep } from "./helpers.mjs";
 
 class FakeVoice extends EventEmitter {
   constructor() { super(); this.spoken = []; this.rejoins = 0; this.maxRejoins = 3; this.rejoinCalls = 0; this.rejoining = false; }
-  speak(clips) { this.spoken.push(...clips); return Promise.resolve(); }
+  speak(clips, { onStart } = {}) { onStart?.(); this.spoken.push(...clips); return Promise.resolve(); }
   stopSpeaking() {}
   inEchoWindow() { return false; }
   ignore() {}

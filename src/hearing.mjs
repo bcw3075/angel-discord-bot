@@ -35,8 +35,13 @@ export class HearingWatch {
   /* a piece was turned into audio, loud enough to send or not: the decoder works */
   decoded() {
     this.runs.decode.n = 0;
-    /* she can make sound out again: that trouble is over, even if the piece was too quiet to send */
-    if (this.trouble?.kind === "decode") this.back();
+    /* she can make sound out again: that trouble is over, even if the piece was too quiet to send; but when the
+       transcriber was already failing under it, that trouble is still on and is the one held, not "back" (code
+       review CR-6: she said she could hear again while the transcriber was still down) */
+    if (this.trouble?.kind !== "decode") return;
+    const tr = this.runs.transcriber;
+    if (tr.n >= this.failRun) Object.assign(this.trouble, { kind: "transcriber", since: tr.since });
+    else this.back();
   }
 
   /* how many pieces of this kind were lost in a row so far */

@@ -129,7 +129,7 @@ test("(tb-5) Test Angel.cmd answers for the one table that answers", () => {
 
 class FakeVoice extends EventEmitter {
   constructor() { super(); this.spoken = []; this.left = false; }
-  speak(clips) { this.spoken.push(...clips); return Promise.resolve(); }
+  speak(clips, { onStart } = {}) { onStart?.(); this.spoken.push(...clips); return Promise.resolve(); }
   stopSpeaking() {}
   inEchoWindow() { return false; }
   ignore() {}
@@ -192,7 +192,7 @@ test("(tb-6) where she only listens: every line is transcribed, and no check, an
 class FakeVoiceLink extends EventEmitter {
   constructor(opts) { super(); this.opts = opts; }
   async join() {}
-  speak() { return Promise.resolve(); }
+  speak(clips, { onStart } = {}) { onStart?.(); return Promise.resolve(); }
   stopSpeaking() {}
   inEchoWindow() { return false; }
   ignore() {}
