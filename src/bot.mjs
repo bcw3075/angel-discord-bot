@@ -49,22 +49,32 @@ export class AngelBot {
     /* files that exist but can't be read are never taken as empty without a word (code review CR-7): each is kept
        aside as <name>.bad, logged, and told to the owner once she is logged in */
     this.fileProblems = [];
+    const kept = new Set(); /* damaged files copied aside: only those may be written over */
     const damaged = (file, what) => e => {
-      let kept = "";
-      try { fs.copyFileSync(file, `${file}.bad`); kept = ` A copy is kept as ${path.basename(file)}.bad.`; } catch { /* the log line still says it */ }
-      const text = `${path.basename(file)} can't be read (${e.message}): ${what}.${kept}`;
+      let keptNote = "";
+      try { fs.copyFileSync(file, `${file}.bad`); kept.add(file); keptNote = ` A copy is kept as ${path.basename(file)}.bad.`; } catch { /* the log line still says it */ }
+
+      const text = `${path.basename(file)} can't be read (${e.message}): ${what}.${keptNote}`;
       this.log.error(text);
       this.fileProblems.push(text);
     };
     this.optoutFile = path.join(dataDir, "optout.json");
-    const optout = readJson(this.optoutFile, [], damaged(this.optoutFile, "who opted out of being transcribed is unknown until it's fixed, so please look at it before the next session"));
+    /* a damaged opt-out list fails closed: who opted out is unknown, so no session starts until the owner fixes it,
+       and the file is never written over (review of 0.2.2: transcribing everyone would break the one promise a
+       player has) */
+    this.optoutDamaged = false;
+    const optout = readJson(this.optoutFile, [], e => { this.optoutDamaged = true; damaged(this.optoutFile, "who opted out of being transcribed is unknown, so I won't start a session until it's fixed (delete it to start with no opt-outs)")(e); });
     this.optout = new Set(Array.isArray(optout) ? optout.filter(x => typeof x === "string") : []);
     this.spendFile = path.join(dataDir, "spend.json");
     let ledgerDamaged = false;
     this.ledger = readJson(this.spendFile, {}, e => { ledgerDamaged = true; damaged(this.spendFile, "today counts as already at the daily cap (fail closed) until tomorrow or until it's fixed")(e); });
     if (!this.ledger || typeof this.ledger !== "object" || Array.isArray(this.ledger)) this.ledger = {};
     /* a damaged ledger: the day's spending is unknown, so the day counts as spent (code review CR-7) */
-    if (ledgerDamaged) { this.ledger = { day: today(), dollars: Number(cfg.maxDailyDollars) || 0, damaged: true }; writeJson(this.spendFile, this.ledger); }
+    /* written over only once a copy is kept aside; otherwise left for the owner, and today's total is kept in memory */
+    if (ledgerDamaged) {
+      this.ledger = { day: today(), dollars: Number(cfg.maxDailyDollars) || 0, damaged: true };
+      if (kept.has(this.spendFile)) writeJson(this.spendFile, this.ledger); else this.keepLedgerFile = true;
+    }
     /* live sessions' totals are written every minute; a process that died with sessions running left them there:
        they count for the day they were written */
     if (this.ledger.live && typeof this.ledger.live === "object") {
@@ -229,7 +239,7 @@ export class AngelBot {
       const name = contact ?? to.username;
       const pins = readPins(this.dataDir);
       if (pins instanceof Error) throw new Error(`contact-ids.json can't be read (${pins.message}); not sent by username until it's fixed`);
-      if (pins[name]) {
+      if (Object.hasOwn(pins, name) && pins[name]) {
         user = await c.users.fetch(String(pins[name])).catch(() => null);
         if (!user) throw new Error(`couldn't reach ${name} (${pins[name]}), the person first seen with that username`);
       } else {
@@ -292,6 +302,7 @@ export class AngelBot {
   /* ---- spending: a cap per session (in Session) and one per day for everything ---- */
   /* optout.json written; false when it couldn't be (logged, and the owner told once until a write works again) */
   saveOptout() {
+    if (this.optoutDamaged) return false; /* left for the owner to look at, never written over */
     const ok = writeJson(this.optoutFile, [...this.optout], e => {
       this.log.error(`couldn't save optout.json (${e.message}): the opt-outs hold until a restart and are tried again`);
       if (!this.warnedOptout) { this.warnedOptout = true; this.sendOut({ to: "owner", text: `⚠️ I couldn't save optout.json (${e.message}). Opt-outs hold until I restart; I'll keep trying.` }).catch(() => {}); }
@@ -312,6 +323,7 @@ export class AngelBot {
     this.saveLedger();
   }
   saveLedger() {
+    if (this.keepLedgerFile) return; /* a damaged ledger that couldn't be copied aside is left for the owner */
     if (writeJson(this.spendFile, this.ledger, e => { if (!this.warnedLedger) { this.warnedLedger = true; this.log.warn(`couldn't write today's spending to ${path.basename(this.spendFile)} (${e.message}); it is kept in memory and tried again`); } })) this.warnedLedger = false;
   }
   spentToday() {
@@ -460,6 +472,7 @@ export class AngelBot {
     /* no table set up where it was typed, or the table named isn't one of this server's: she doesn't join (only this
        server's tables can be picked by name, so another server's rulings can't be loaded here) */
     if (!table) return i.reply({ content: noTableText(pick), ...EPHEMERAL });
+    if (this.optoutDamaged) return i.reply({ content: "I can't start a session: my list of who opted out of transcription (optout.json) is damaged, and I won't transcribe anyone until it's fixed. My owner has been told.", ...EPHEMERAL });
     const channel = i.member?.voice?.channel;
     if (!channel) return i.reply({ content: "Join a voice channel first, then use `/angel join`.", ...EPHEMERAL });
     /* a voice channel another table names is that table's game: not joined as this one (review 1 of 0.2.0) */

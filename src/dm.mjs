@@ -267,7 +267,7 @@ export class DirectReplies {
     /* a damaged pin file fails closed: nobody is answered by username until the owner looks (security note ABS-9;
        before, it read as empty and the next person with the username was pinned over it) */
     if (pins instanceof Error) { this.log.warn(`contact-ids.json can't be read (${pins.message}); no one is answered by username until it's fixed`); return false; }
-    if (pins[name]) {
+    if (Object.hasOwn(pins, name) && pins[name]) {
       if (String(pins[name]) === String(userId)) return true;
       this.log.warn(`direct message from ${userId} with ${name}'s username, but ${name} is ${pins[name]}; not answered`);
       return false;

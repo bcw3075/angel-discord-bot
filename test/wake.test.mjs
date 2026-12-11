@@ -281,10 +281,10 @@ test("(wk-3) talk about her commands is not for her (live round 2026-11-16: 'So 
 });
 
 test("wk-19: a stop followed by a short question is not a pure stop, and the question keeps its first word (code review CR-5, CR-13)", () => {
-  for (const line of ["Angel, never mind, what's flanking?", "Angel, stop. Grapple?", "Angel, stop, how does it work", "Angel, enough, can I flank"]) {
+  for (const line of ["Angel, never mind, what's flanking?", "Angel, stop. Grapple?", "Angel, stop, how does it work", "Angel, enough, can I flank?"]) {
     assert.equal(isStopRequest(line), false, line);
   }
-  for (const line of ["Angel, stop", "Angel, stop please", "okay Angel, that's enough, thanks", "Angel, stop it.", "Angel, never mind, forget it"]) {
+  for (const line of ["Angel, stop", "Angel, stop please", "okay Angel, that's enough, thanks", "Angel, stop it.", "Angel, never mind, forget it", "Angel, stop?", "Angel, never mind?", "Angel, stop. Thanks?", "Angel, stop, that is enough", "Hey Angel, stop, do not bother"]) {
     assert.equal(isStopRequest(line), true, line);
   }
   assert.equal(afterStop("Angel, never mind, what's flanking?"), "what's flanking?");

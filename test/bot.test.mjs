@@ -753,3 +753,17 @@ test("dc-19: the client's default stops pings, so an edit given a plain string c
     assert.deepEqual(body.allowed_mentions, { parse: [], replied_user: false });
   } finally { await client.destroy(); }
 });
+
+test("dc-16: a damaged optout.json fails closed: no session starts, and the file is never written over (review of 0.2.2)", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "angel-b-"));
+  fs.writeFileSync(path.join(dir, "optout.json"), '["p1",');
+  const bot = new AngelBot({ cfg: { ...DEFAULTS, ackPhrase: "" }, log: quiet, services: {}, dataDir: dir, speakersFile: path.join(dir, "speakers.json"), VoiceLinkClass: FakeVoiceLink });
+  clearInterval(bot.bookTimer);
+  const w = world();
+  const i = interaction(w, "join");
+  await bot.onInteraction(i);
+  assert.equal(bot.sessions.has("g1"), false);
+  assert.match(i.replies[0].content, /optout\.json\) is damaged/);
+  await bot.onInteraction(interaction(w, "optout"));
+  assert.equal(fs.readFileSync(path.join(dir, "optout.json"), "utf8"), '["p1",', "left for the owner");
+});

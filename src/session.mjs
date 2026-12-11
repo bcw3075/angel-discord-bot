@@ -1137,7 +1137,7 @@ export class Session {
       return;
     }
     /* queued behind another answer: recorded once it has played, if it did */
-    if (!recorded) Promise.resolve(lastPlayed).then(() => { recordSaid(); writtenOnly(); }, () => writtenOnly());
+    if (!recorded) Promise.resolve(lastPlayed).then(() => { recordSaid(); writtenOnly(); }, () => { recordSaid(); writtenOnly(); });
     /* the person she answered may reply without her name, from when this answer ends (the limit is set above) */
     Promise.resolve(lastPlayed).then(() => {
       startLog();
