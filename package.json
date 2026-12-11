@@ -1,6 +1,6 @@
 {
   "name": "angel-discord-bot",
-  "version": "0.2.0",
+  "version": "0.2.2",
   "description": "Angel: a Discord bot that listens to a game table's Discord voice channel, keeps a transcript, and answers Pathfinder 2e rules questions when asked.",
   "type": "module",
   "private": true,

@@ -87,7 +87,7 @@ export const DEFAULTS = Object.freeze({
   },
   /* Deepgram pay-as-you-go (checked 2026-11-12): Nova-3 pre-recorded per minute, key terms per minute, voice per 1,000 characters */
   deepgramPrices: { sttPerMinute: 0.0043, keytermPerMinute: 0.0013, ttsPer1000Chars: 0.03 },
-  aonUserAgent: "AngelTableBot/0.1 (a private Pathfinder table helper; https://github.com/bcw3075/angel-discord-bot)",
+  aonUserAgent: "AngelTableBot/0.2 (a private Pathfinder table helper; https://github.com/bcw3075/angel-discord-bot)",
 });
 
 /* A text file as Notepad may save it: UTF-8 (with or without a byte-order mark) or "Unicode" (UTF-16 LE). */
