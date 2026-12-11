@@ -41,6 +41,7 @@ Names said at the table sent live to the game's site, so its journal can link th
 - (lm-15) {unit} a feed waiting for an earlier clear sends nothing until it is done; a dropped feed sends nothing (`test/sitefeed.test.mjs`).
 - (lm-16) {unit} lines pushed during a send that then fails: the 40,000-character cap holds (`test/sitefeed.test.mjs`).
 - (lm-11) {live} on the owner's PC at the table with the site block: `/angel join`, a few names said; the log has "names said here are sent live to its site" and no refusal; the site's live rail shows the names (with the GM's switch on); `/angel leave` and the end line in the log.
+- (lm-19) {unit} the site feed's calls never follow a redirect (`redirect: "error"`), so the key and the lines can't go on to another address; a redirect is a failed send (`test/sitefeed.test.mjs`).
 
 ## Traps
 

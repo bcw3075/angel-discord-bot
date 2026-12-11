@@ -54,6 +54,10 @@ Messages outside a session: approved messages a Claude chat leaves in her outbox
 - (ms-22) {unit} with nothing sent she has one block as before; a new sent message changes only the second block (the notes block and tools stay the same); every sent message is searchable and readable, the newest given whole up to the limit, at most four in one search.
 - (ms-23) {live} her PC: the owner's test contact asks about a feature a sent update called live and Angel says it is live, citing the update.
 - (ms-16) {live} her PC, 2026-11-23: the owner's direct message, a username lookup, an outbox message to a contact, and a contact's questions answered from indexed notes (search_notes then read_sections in the log).
+- (ms-24) {unit} a direct reply cut off before the end of its JSON sends the words of its reply with a note that it was cut, or a short apology, never the raw JSON (code review CR-15, `test/dm.test.mjs`).
+- (ms-25) {unit} an outbox message to a contact named by username goes to the person first pinned for it in `contact-ids.json` (pinned at the first send), never to a later holder of the username; a damaged pin file sends nothing (`readPins`, `pinContact`; `test/outbox.test.mjs`).
+- (ms-26) {unit} a message filed in `sent` or `failed` never replaces an earlier one of the same name (the time is added), and the hourly limit counts the files sent in the last hour before a restart (code review CR-17, `test/outbox.test.mjs`).
+- (ms-27) {unit} a damaged `contact-ids.json` answers no one by username and is left as it is for the owner (`test/dm.test.mjs`).
 
 ## Traps
 - The device link can't delete or move files on the owner's PC, so dealt-with inbox files are listed in a file beside them instead of being moved (whoever deals with them keeps that list; the bot never reads it).

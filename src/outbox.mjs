@@ -66,6 +66,12 @@ export class Outbox {
     try { fs.mkdirSync(this.dir, { recursive: true }); } catch (e) { this.log.warn(`couldn't make the outbox folder: ${e.message}`); return; }
     /* taken but never finished: Angel stopped mid-send. Not sent again, so nothing can go out twice */
     for (const name of this.list("sending")) this.file("sending", name, "failed", { error: "Angel stopped while sending this; not sent again so it can't go out twice. Check Discord, then send it again if it isn't there." });
+    /* the hourly limit counts what was sent in the last hour before a restart too (code review CR-17): from the
+       times of the files in sent/ */
+    const hourAgo = this.now() - 3600000;
+    for (const name of this.list("sent")) {
+      try { const t = fs.statSync(path.join(this.dir, "sent", name)).mtimeMs; if (t > hourAgo && t <= this.now() + 60000) this.recent.push(t); } catch { /* gone */ }
+    }
     this.log.info(`outbox ready: approved messages put in ${this.dir} are sent`);
     this.timer = setInterval(() => this.poll().catch(e => this.log.warn(`outbox: ${e.message}`)), this.everyMs);
     this.timer.unref?.();
@@ -80,7 +86,11 @@ export class Outbox {
 
   /* moves a file into a folder beside it; extra is written in with it (the result) */
   file(from, name, to, extra) {
-    const src = path.join(this.dir, from, name), dest = path.join(this.dir, to, name);
+    const src = path.join(this.dir, from, name);
+    let dest = path.join(this.dir, to, name);
+    /* an earlier message of the same name already filed there is kept: this one gets the time in its name (code
+       review CR-17); "sending" is never renamed, the poll reads it back by its own name */
+    if (to !== "sending" && to !== "" && fs.existsSync(dest)) dest = path.join(this.dir, to, `${name.replace(/\.json$/, "")}.${new Date(this.now()).toISOString().replace(/[:.]/g, "-")}.json`);
     fs.mkdirSync(path.dirname(dest), { recursive: true });
     if (!extra) { fs.renameSync(src, dest); return dest; }
     let body;
@@ -116,7 +126,7 @@ export class Outbox {
         }
         let r;
         try {
-          r = await this.send({ to: msg.to, text: msg.text });
+          r = await this.send({ to: msg.to, text: msg.text, ...(msg.to.username && msg.contact ? { contact: msg.contact } : {}) });
         } catch (e) {
           this.log.warn(`outbox: ${name} not sent: ${e.message}`);
           /* an error after Discord took it (the answer lost on the way back) looks the same: say to look first (review 10) */

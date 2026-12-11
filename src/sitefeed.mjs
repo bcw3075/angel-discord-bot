@@ -145,6 +145,9 @@ export class SiteFeed {
         method: "POST",
         headers: { apikey: this.apikey, "Content-Type": "application/json" },
         body: JSON.stringify(body),
+        /* never followed: a redirect would send the key and the table's lines on to another address (security note
+           ABS-7); fetch then fails, which is a failed send like any other */
+        redirect: "error",
         ...(ctrl ? { signal: ctrl.signal } : {}),
       });
       let data = null;

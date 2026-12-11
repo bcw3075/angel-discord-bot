@@ -170,3 +170,18 @@ test("(tr-11) tidy runs fast on a long session (it runs as the session ends)", (
   tidy(many);
   assert.ok(performance.now() - start < 1500);
 });
+
+test("tr-14: a second session started in the same minute gets its own folder, so neither loses lines (code review CR-1)", () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "angel-t-"));
+  const dir = path.join(root, "2026-12-11_1930");
+  const a = new Transcript({ dir, startedAt: T0, title: "First" });
+  a.add({ at: T0 + 1000, speaker: "A", text: "from the first session" });
+  const b = new Transcript({ dir, startedAt: T0 + 30000, title: "Second" });
+  assert.equal(b.dir, `${dir}_2`);
+  b.add({ at: T0 + 31000, speaker: "B", text: "from the second session" });
+  b.close();
+  a.close();
+  assert.match(fs.readFileSync(path.join(dir, "transcript.md"), "utf8"), /from the first session/);
+  assert.match(fs.readFileSync(path.join(`${dir}_2`, "transcript.md"), "utf8"), /from the second session/);
+  assert.equal(new Transcript({ dir, startedAt: T0 }).dir, `${dir}_3`);
+});

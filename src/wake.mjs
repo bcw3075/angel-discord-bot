@@ -42,8 +42,18 @@ export function isStopRequest(text) {
   if (STOP_TAIL.test(t) || STOP_MISHEARD.test(t)) return true;
   const m = STOP_HEAD.exec(t);
   if (!m) return false;
-  return (t.slice(m[0].length).match(/[a-z0-9']+/gi) ?? []).length <= 3;
+  const tail = t.slice(m[0].length);
+  /* a short question after the stop is still a question: "Angel, never mind, what's flanking?", "Angel, stop.
+     Grapple?" go on to the model check, which stops her and then answers (code review CR-5) */
+  const words = tail.replace(POLITE, " ");
+  if (/[a-z]/i.test(words) && (words.includes("?") || TAIL_QUESTION.test(words))) return false;
+  return (tail.match(/[a-z0-9']+/gi) ?? []).length <= 3;
 }
+/* a question word anywhere in what follows the stop; "is", "do", "can" and the like are left out, since "stop, that
+   is enough" and "stop, do not bother" are stops (review of 0.2.2); a "?" counts only with real words beside the
+   politeness ("Angel, stop?" and "Stop. Thanks?" are still stops) */
+const TAIL_QUESTION = /(?:^|[^a-z'])(?:what|what's|whats|how|why|who|where|when|which)(?![a-z'])/i;
+const POLITE = /(?:^|[^a-z'])(?:please|thanks|thank you|now|okay|ok|it|that|this)(?![a-z'])/gi;
 
 /* "Angel, stop. What does stunned do?" → "What does stunned do?": their own words after the stop, or "" when the
    line doesn't begin with a stop */
@@ -59,7 +69,13 @@ export function afterStop(text) {
     while (i < rest.length && " ,.!?;:-".includes(rest[i])) i++;
     rest = rest.slice(i);
     for (const word of ["please", "thanks", "thank you", "now", "okay", "ok", "that", "this", "it"]) {
-      if (rest.toLowerCase().startsWith(word) && !/[a-z]/i.test(rest[word.length] ?? "")) { rest = rest.slice(word.length); again = true; break; }
+      /* "that", "this" and "it" belong to the stop ("stop it", "stop that") only when the sentence ends there:
+         "It's a level 3 spell..." and "This spell, how far..." keep their first word (code review CR-13); an
+         apostrophe is part of the word */
+      const after = rest[word.length] ?? "";
+      if (!rest.toLowerCase().startsWith(word) || /[a-z'’]/i.test(after)) continue;
+      if (["that", "this", "it"].includes(word) && !/^\s*(?:[.,!;]|$)/.test(rest.slice(word.length))) continue;
+      rest = rest.slice(word.length); again = true; break;
     }
   }
   return rest.trim();

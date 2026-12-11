@@ -145,7 +145,10 @@ export async function answerQuestion({ claude, aon, model, maxTokens = 1500, sys
   const tokens = { fresh: 0, written: 0, read: 0, out: 0 };
   const done = (input, rounds) => {
     const say = String(input?.say ?? "").trim() || "Sorry, I lost my train of thought there. Could you ask me again?";
-    const details = String(input?.details ?? "").trim() || say;
+    /* a masked link in her own Markdown is kept only when it points at an Archives of Nethys page a lookup gave;
+       any other is shown as its text alone, so a page she read or a question can't plant a link to anywhere
+       (security note ABS-8) */
+    const details = keepSeenLinks(String(input?.details ?? "").trim(), seen) || say;
     let sources = (Array.isArray(input?.sources) ? input.sources : [])
       .filter(s => s && typeof s.url === "string" && s.url.startsWith(AON_SITE + "/") && seen.has(s.url))
       .map(s => ({ name: String(s.name || "Archives of Nethys").slice(0, 80), url: s.url }));
@@ -278,6 +281,11 @@ export function shortQuestion(q) {
 }
 
 /* The typed copy in the text channel: who asked, the answer, the pages. Kept under Discord's 2,000 characters. */
+/* "[text](address)" and "[text](<address>)": kept when the address is one of `seen`, otherwise just the text */
+export function keepSeenLinks(text, seen) {
+  return String(text).replace(/\[([^\]\n]{0,300})\]\(<?([^)\s>]{1,2000})>?\)/g, (all, label, url) => (seen.has(url) ? all : label));
+}
+
 export function typedAnswer({ asker, question, say, sources = [], unchecked = false, note = "" }) {
   const head = asker && question ? `**${asker} asked:** ${shortQuestion(question)}\n` : "";
   /* a lookup failed even at the second try: the table is told this answer wasn't fully checked against the rules */

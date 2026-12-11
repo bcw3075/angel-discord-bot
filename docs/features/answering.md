@@ -51,6 +51,7 @@ Answering: Claude with the conversation, the house rules and Archives of Nethys 
 - (an-11) {unit} thinking kept whole and sent back, an unknown kind of piece kept, the plain-way second try (and none after she has spoken, or for another refusal), the last round's same tools and its refused lookup (`test/answer.test.mjs`).
 - (an-7) {unit} a streamed reply built back whatever the size of the pieces, resending only before anything is written, a broken reply's cost, the field reader, `say` passed on before the answer is whole, a cut-short answer, two answer calls (`test/answer.test.mjs`).
 - (an-5) {live} `npm run test:aon` passes against the real Archives of Nethys (runs from the cloud workspace too).
+- (an-16) {unit} a masked link in her written answer is kept only when it points at a page a lookup gave; any other shows as its text; fast on odd text (`keepSeenLinks`, `test/answer.test.mjs`).
 
 ## Traps
 - The index ranks a wordy search by shared words: "resistance to all damage" gave three entries about damage dice first and Resistance ninth, and she went through six rounds without seeing the page (live 2026-11-14, 15 to 21 s before her answer). `search` reads thirty hits and puts first the entries whose whole name is among the words searched (the one named earliest leading, old printings never), and an old printing gets no text slot. The little words of a question ("how", "does", "with", "work", ...: `FILLER` in `aon.mjs`) never move a one-word entry of that name up (review 7: "Work" took Persistent Damage's text slot). Longest-name-first was tried and refused: it put Resistance third for "resistance multiple damage types". A lookup that fails is in that log line too. A question that needed three or more lookups writes them in the log (`lookups for <asker>'s question: ...`).
@@ -66,4 +67,5 @@ Answering: Claude with the conversation, the house rules and Archives of Nethys 
 - A legacy entry's `remaster_id` can point to a different kind of entry (an old class feature now inside its class page): hence `oldName` only for the same category.
 
 ## Open items
+- The self-test of 0.2.2 (2026-12-11) caught a slip in a spoken answer to "Angel, grapple?": "fail and nothing happens", where a failure on a target already held ends the grab; her written answer had it right. Spoken answers can drop a clause the written one keeps; watch for it in the next self-tests before changing the prompt.
 - Phase 2 (design doc): the party's sheets through the bridge, player-safe campaign facts, answers only the GM sees.

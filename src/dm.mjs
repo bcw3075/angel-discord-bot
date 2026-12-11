@@ -67,10 +67,45 @@ function replyObjects(text) {
 
 /* the model's reply: the last JSON object with a "reply"; prose with no such object is sent without any code
    block in it, marked for the owner to check */
+/* data/contact-ids.json: the user id first seen for each contact named only by username, shared by direct replies
+   and the outbox (security note ABS-1: the outbox now sends to the pinned person, not to whoever holds the username
+   today). {} when there is no file yet; an Error when it exists but can't be read, so callers fail closed. */
+export function readPins(dataDir) {
+  const f = path.join(dataDir, "contact-ids.json");
+  let text;
+  try { text = fs.readFileSync(f, "utf8"); } catch (e) { return e.code === "ENOENT" ? {} : e; }
+  try {
+    const ids = JSON.parse(text.replace(/^\uFEFF/, ""));
+    return ids && typeof ids === "object" && !Array.isArray(ids) ? ids : new Error("not an object");
+  } catch (e) { return e; }
+}
+
+/* pins a contact to an id (written whole beside it, then swapped in); null, or the Error when it couldn't be */
+export function pinContact(dataDir, name, userId) {
+  const pins = readPins(dataDir);
+  if (pins instanceof Error) return pins;
+  const f = path.join(dataDir, "contact-ids.json"), tmp = `${f}.tmp`;
+  try {
+    fs.writeFileSync(tmp, JSON.stringify({ ...pins, [name]: String(userId) }, null, 2) + "\n");
+    try { fs.renameSync(tmp, f); } catch { fs.copyFileSync(tmp, f); fs.rmSync(tmp, { force: true }); }
+    return null;
+  } catch (e) { return e; }
+}
+
 export function readReply(text) {
   const raw = String(text ?? "").trim();
   const j = replyObjects(raw).at(-1);
   if (!j) {
+    /* JSON cut off before its end (the token limit): the "reply" read out of it, never the raw JSON sent to the
+       contact (code review CR-15) */
+    const cut = /"reply"\s*:\s*"((?:[^"\\]|\\.)*)/.exec(raw);
+    if (cut) {
+      let said = "";
+      try { said = JSON.parse(`"${cut[1].replace(/\\(u[0-9a-fA-F]{0,3})?$/, "")}"`).trim(); } catch { said = ""; }
+      const reply = said ? `${said.slice(0, MAX_REPLY - 40)} … (that got cut off, ask me again if you need the rest)` : "Sorry, my reply got cut off. Could you ask me again?";
+      return { reply, kind: "unknown", forOwner: "Angel's reply was cut off before its end." };
+    }
+    if (/^\s*(```(json)?\s*)?\{/.test(raw)) return { reply: "Sorry, my reply got cut off. Could you ask me again?", kind: "unknown", forOwner: "Angel's reply wasn't in the expected form (cut off?); check it." };
     const prose = raw.replace(/```[\s\S]*?(```|$)/g, "").trim() || "Thanks! Let me check on that and get back to you.";
     return { reply: prose.slice(0, MAX_REPLY), kind: "unknown", forOwner: "Angel's reply wasn't in the expected form; check it." };
   }
@@ -228,15 +263,17 @@ export class DirectReplies {
 
   /* the user id first seen for a contact named by username (data/contact-ids.json); false for any other id */
   pinned(name, userId) {
-    const f = path.join(this.dataDir, "contact-ids.json");
-    let ids = {};
-    try { ids = JSON.parse(fs.readFileSync(f, "utf8")) ?? {}; } catch { /* none yet */ }
-    if (ids[name]) {
-      if (String(ids[name]) === String(userId)) return true;
-      this.log.warn(`direct message from ${userId} with ${name}'s username, but ${name} is ${ids[name]}; not answered`);
+    const pins = readPins(this.dataDir);
+    /* a damaged pin file fails closed: nobody is answered by username until the owner looks (security note ABS-9;
+       before, it read as empty and the next person with the username was pinned over it) */
+    if (pins instanceof Error) { this.log.warn(`contact-ids.json can't be read (${pins.message}); no one is answered by username until it's fixed`); return false; }
+    if (Object.hasOwn(pins, name) && pins[name]) {
+      if (String(pins[name]) === String(userId)) return true;
+      this.log.warn(`direct message from ${userId} with ${name}'s username, but ${name} is ${pins[name]}; not answered`);
       return false;
     }
-    try { fs.writeFileSync(f, JSON.stringify({ ...ids, [name]: String(userId) }, null, 2) + "\n"); } catch (e) { this.log.warn(`couldn't keep ${name}'s id: ${e.message}`); return false; }
+    const e = pinContact(this.dataDir, name, userId);
+    if (e) { this.log.warn(`couldn't keep ${name}'s id: ${e.message}`); return false; }
     return true;
   }
 

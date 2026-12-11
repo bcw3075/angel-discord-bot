@@ -14,7 +14,7 @@ echo.
 echo The voices folder is open: double-click each one to hear it.
 :ask
 set "V="
-set /p "V=Type the name of the one you want (for example luna), or just press Enter to keep the current one: "
+set /p "V=Type the name of the one you want (for example iris), or just press Enter to keep the current one: "
 if not defined V goto done
 rem the name reaches node through the V variable, never the command line; node directly, so its exit code 2 arrives
 node src\check.mjs --set-env

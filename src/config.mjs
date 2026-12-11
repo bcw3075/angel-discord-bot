@@ -65,6 +65,9 @@ export const DEFAULTS = Object.freeze({
   busyFirstWaitMs: 2000,
   busyGapMs: 1500,
   busyMaxHoldMs: 60000,
+  /* how often the hearing watch looks (src/hearing.mjs), and how long a "This is <name>" cue on a shared account holds */
+  hearingCheckMs: 15000,
+  sharedHoldMs: 20000,
   sessionThread: true,
   /* Angel stops listening and answering for the rest of the session past this */
   maxSessionDollars: 5,
@@ -84,7 +87,7 @@ export const DEFAULTS = Object.freeze({
   },
   /* Deepgram pay-as-you-go (checked 2026-11-12): Nova-3 pre-recorded per minute, key terms per minute, voice per 1,000 characters */
   deepgramPrices: { sttPerMinute: 0.0043, keytermPerMinute: 0.0013, ttsPer1000Chars: 0.03 },
-  aonUserAgent: "AngelTableBot/0.1 (a private Pathfinder table helper; https://github.com/bcw3075/angel-discord-bot)",
+  aonUserAgent: "AngelTableBot/0.2 (a private Pathfinder table helper; https://github.com/bcw3075/angel-discord-bot)",
 });
 
 /* A text file as Notepad may save it: UTF-8 (with or without a byte-order mark) or "Unicode" (UTF-16 LE). */
@@ -95,6 +98,16 @@ export function readText(file) {
   else if (buf[0] === 0xfe && buf[1] === 0xff) text = Buffer.from(buf.subarray(0, buf.length - (buf.length % 2))).swap16().toString("utf16le");
   else text = buf.toString("utf8");
   return text.replace(/^\uFEFF/, "");
+}
+
+/* "the mistake is near line 3, column 12" from a JSON parser's message, without the text it quotes */
+export function whereInText(text, message) {
+  const m = /line (\d+) column (\d+)/.exec(String(message)) ;
+  if (m) return `the mistake is near line ${m[1]}, column ${m[2]}`;
+  const pos = /position (\d+)/.exec(String(message));
+  if (!pos) return /end of JSON|Unexpected end/i.test(String(message)) ? "it ends too early (something is missing at the end)" : "it isn't valid JSON";
+  const before = String(text).slice(0, Number(pos[1])).split("\n");
+  return `the mistake is near line ${before.length}, column ${before.at(-1).length + 1}`;
 }
 
 /* A setting keeps the kind its default has: "false" typed with quote marks is still false, "$5" is 5. One that
@@ -122,9 +135,12 @@ function sameKind(key, value, fallback, problems) {
 export function loadConfig(file = CONFIG_PATH) {
   let saved = {};
   if (fs.existsSync(file)) {
-    try { saved = JSON.parse(readText(file)); }
+    let text = "";
+    try { text = readText(file); saved = JSON.parse(text); }
     catch (e) {
-      throw new Error(`${path.basename(file)} can't be read: ${e.message}. Open it in Notepad and fix it near the place named `
+      /* only where the mistake is, never the parser's own message: it quotes the text around the mistake, which can
+         be part of a key (security note ABS-6) */
+      throw new Error(`${path.basename(file)} can't be read: ${whereInText(text, e.message)}. Open it in Notepad and fix it there `
         + "(a missing or extra comma or quote mark is the usual cause), then try again.");
     }
   }

@@ -4,8 +4,8 @@ Angel sits in your game's Discord voice channel, keeps a transcript of the sessi
 her: "Angel, what's the ruling on this?" She looks the rule up on Archives of Nethys (Remaster first), says the answer
 aloud in the voice channel and types it in your text channel with the page links. Typed questions work too.
 
-She runs on your own Windows PC. She only connects out to Discord, Claude, Deepgram and Archives of Nethys, so no
-port or tunnel is needed.
+She runs on your own Windows PC. She connects out to Discord, Claude, Deepgram and Archives of Nethys, and, only
+for a table whose `table.json` names a game site, to that site; no port or tunnel is needed.
 
 ## What you need
 - **Node.js 22.12 or newer** (https://nodejs.org, the LTS installer).
@@ -49,11 +49,11 @@ port or tunnel is needed.
    the line under it. It also saves a sample of Angel's voice as data\check\angel-voice.wav.
 8. Optional: double-click **Test Angel.cmd** to put about ninety test questions through her with your own keys (no Discord
    needed, five or six minutes, about a dollar and a half); the result is saved in the data\selftest folder.
-9. Optional: double-click **Choose Voice.cmd**. It saves a sample of every one of Angel's 24 voices in the data\voices
-   folder, opens it, and asks which you want (type its name, such as luna). Restart Angel to hear it.
-9. Optional: `npm run ask -- "can I grapple with a shield in my hand?"` asks one question without Discord, so you can
+9. Optional: double-click **Choose Voice.cmd**. It saves a sample of every one of Angel's 23 voices in the data\voices
+   folder, opens it, and asks which you want (type its name, such as iris). Restart Angel to hear it.
+10. Optional: `npm run ask -- "can I grapple with a shield in my hand?"` asks one question without Discord, so you can
    judge her answers and see what each costs.
-10. Start Angel: double-click **Start Angel.cmd** (it restarts her if she ever crashes). To stop her, close the window,
+11. Start Angel: double-click **Start Angel.cmd** (it restarts her if she ever crashes). To stop her, close the window,
     or press Ctrl+C once: she ends the session, posts the summary and the window closes (answer Y if Windows asks
     "Terminate batch job?"). To start her when you log in:
     Task Scheduler → Create Basic Task → "Angel" → **When I log on** → Start a program →
@@ -63,6 +63,7 @@ port or tunnel is needed.
 - Join your voice channel, then type `/angel join` in the text channel where answers should go. Angel joins, starts a
   thread for the session (everything she posts goes there), tells everyone she's transcribing, and starts listening.
   With tables, the channel you type it in picks the table; where no table is set up she says so and doesn't join.
+  `/angel join table:<name>` picks a table by its name instead, for a game that isn't this channel's usual one.
 - At a table set to only listen (`"answers": false`) she says once in writing that she's listening and transcribing,
   and never speaks or answers; a question typed to her gets one line saying so.
 - Ask her by name: **"Angel, ..."**. Or type `@Angel ...`, `Angel, ...` (with the comma) or `/angel ask`.
@@ -83,6 +84,14 @@ port or tunnel is needed.
 - data\spend.json: what today has cost so far, so the daily cap holds across restarts and crashes.
 - `speakers.json` (with tables, one in each table's folder): character names from `/angel iam`, and who is the GM.
   You can edit it by hand. Without an entry, whoever can manage the Discord server counts as the GM.
+- `secrets\`: keys read from files of their own, such as a game site's key. Keep it with `config.json`; never share it.
+- data\optout.json: who used `/angel optout`. data\aon-cache.json: the Archives of Nethys pages she has looked up,
+  kept a week to save time. data\selftest and data\voices: the reports of Test Angel.cmd and the samples of Choose Voice.cmd.
+- data\outbox\ (with sending\, sent\ and failed\), data\contacts.json, data\contact-ids.json, data\notes\ and
+  data\conversations\: messages you approved for her to send, who she may write to, and her direct-message
+  conversations (see "Messages" in docs/features/messages.md). data\places.json lists where she can post.
+- Nothing here is ever deleted by Angel: transcripts, conversations and angel.log are kept until you delete them.
+  To remove one person's lines, delete or edit them in the session's transcript.md and transcript.jsonl.
 
 ## Settings in config.json
 Change them with Notepad, then restart Angel. `true`, `false` and amounts go without quote marks, but `guildId`
@@ -106,14 +115,18 @@ be read. The most useful:
   (default, cheapest when questions come more than 5 minutes apart) or `"5m"`.
 - `saveTranscript`: `false` stops her writing the transcript file (she still remembers the conversation while the
   session runs). Handy if another bot, such as Archivist, already keeps your session record.
+- `outbox`: `false` stops her sending the messages put in data\outbox (see Where things are kept).
+- `directReplies`: `false` stops her answering direct messages from the contacts in data\contacts.json.
+- `hearingCheckMs`: how often she checks she can still hear the table (default 15000); `sharedHoldMs`: how long "This
+  is <name>" on a shared account names that voice (default 20000).
 
 When a session ends, `transcript.md` is tidied for reading: short "yeah"s and "mhmm"s are left out and one person's
 sentence cut into pieces is joined back up. `transcript.jsonl` beside it keeps every piece as heard.
 `npm run tidy -- data\sessions\<table>\<session folder>` tidies an older session's `transcript.md` the same way.
 
 ## Updating
-Unzip the new version over the folder, keeping `config.json`, `data\`, `tables\`, `house-rules.md`, `keyterms.txt`
-and `speakers.json` (the zip holds none of them, so nothing of yours is overwritten). Run `npm install`, then restart
+Unzip the new version over the folder, keeping `config.json`, `secrets\`, `data\`, `tables\`, `house-rules.md`,
+`keyterms.txt` and `speakers.json` (the zip holds none of them, so nothing of yours is overwritten). Run `npm install`, then restart
 Angel. The models and prices come with each version, unless you've put your own in `config.json`.
 
 ## Costs
@@ -123,4 +136,9 @@ Sonnet, and her spoken answers a cent or two each. `/angel status` shows the run
 ## Privacy
 Angel tells the table when she starts transcribing. Tell your players before the first session, and anyone can opt
 out with `/angel optout`. Audio goes to Deepgram to be turned into text and is not kept by Angel; questions and
-the recent conversation go to Claude. Transcripts stay on this PC.
+the recent conversation go to Claude. Transcripts are kept on this PC. Two things leave it besides:
+- At a table whose `table.json` names a game site, the text of each line said at the table (never Angel's own, never
+  an opted-out voice) is sent to that site as it is heard, so the site can pick up names; the end of the session is
+  sent too. Typed table chat in the session's channel is part of the transcript and is sent as well.
+- Direct messages with her (from the contacts you list) go to Claude to be answered, like questions do.
+`/angel optout` stops her transcribing your voice; what you type in the session's channel is still kept.

@@ -6,6 +6,7 @@
 import { packetsToWav, createDecoder } from "./audio.mjs";
 import { HearingWatch } from "./hearing.mjs";
 import { Transcript } from "./transcript.mjs";
+import { DEFAULTS } from "./config.mjs";
 import { mentionsAngel, isStopRequest, isBareStop, afterStop, parseHold } from "./wake.mjs";
 import { Floor } from "./floor.mjs";
 import { typedAnswer, shortQuestion } from "./answer.mjs";
@@ -107,7 +108,7 @@ export class Session {
         this.hearing.talking(userId, speaking, at);
       } catch { /* not counted */ }
     });
-    this.hearingTimer = setInterval(() => this.hearingTick(), this.cfg.hearingCheckMs ?? 15000);
+    this.hearingTimer = setInterval(() => this.hearingTick(), this.cfg.hearingCheckMs ?? DEFAULTS.hearingCheckMs);
     this.hearingTimer.unref?.();
     if (this.listenOnly) return;
     if (this.cfg.busyTable !== false) {
@@ -185,6 +186,16 @@ export class Session {
       : `I've reached today's spending cap${amount(this.cfg.maxDailyDollars)}, so I've stopped listening and answering until tomorrow.`;
   }
 
+  /* every paid call still running settled: the answer, each piece being transcribed (with its cost added), the quiet
+     test's side transcriptions. The bot books what they cost after the end (code review CR-8: before, only the
+     answer was waited for, and a transcription still running at the end never reached the day's ledger). */
+  async settled() {
+    for (let round = 0; round < 3; round++) {
+      await Promise.allSettled([this.answering, ...[...this.heardOrder.values()], ...[...this.transcribing].map(t => t.done), ...this.probing]);
+      if (!this.heardOrder.size && !this.transcribing.size && !this.probing.size) break;
+    }
+  }
+
   /* Past a cap Angel stops paying for anything and says so once; typed questions get a reply saying so. */
   overCap() {
     if (this.capped) return true;
@@ -257,6 +268,8 @@ export class Session {
     if (!q) this.quietBy.set(userId, q = { tried: 0, worded: 0, words: 0, ms: 0, failed: 0, busy: 0, dollars: 0, samples: [] });
     /* at most QUIET_TEST_AT_ONCE at a time, so the side transcriptions can't crowd out the real ones (review 20) */
     if (this.probing.size >= QUIET_TEST_AT_ONCE) { q.busy++; return; }
+    /* a paid call like any other: never past a cap (code review CR-8) */
+    if (this.overCap()) return;
     q.tried++;
     q.ms += piece.durationMs ?? 0;
     const p = Promise.resolve().then(() => this.stt(piece.probe, { names: [...this.names] })).then(heard => {
@@ -432,7 +445,11 @@ export class Session {
     const before = this.heardOrder.get(userId) ?? Promise.resolve();
     let handling = null;
     const turn = before.then(async () => {
-      const heard = await hearing;
+      let heard;
+      /* the transcriber failed on this piece: a held question is released now with what was heard so far, not left
+         to the long timer (code review CR-14) */
+      try { heard = await hearing; }
+      catch (e) { if (final !== false && !this.ended) { handling = this.releaseHold(userId, "they stopped"); handling?.catch?.(() => {}); } throw e; }
       this.costs.stt += this.sttCost(heard.seconds || piece.durationMs / 1000);
       if (!heard.text || this.ended) { if (final !== false && !this.ended) handling = this.releaseHold(userId, "they stopped"); return; }
       const who = this.speakerOf(userId);
@@ -500,7 +517,7 @@ export class Session {
       const said = turns.filter(t => t.voice === other).reduce((a, t) => a + Math.max(0, t.end - t.start), 0);
       if (said >= 1.5) cued.set(other, otherName);
     }
-    const holdMs = this.cfg.sharedHoldMs ?? 20000;
+    const holdMs = this.cfg.sharedHoldMs ?? DEFAULTS.sharedHoldMs;
     const label = n => (n ? (n === account ? n : `${n} (on ${account})`) : account);
     const out = [];
     for (const t of turns) {
@@ -1044,13 +1061,30 @@ export class Session {
     await line.catch(e => this.log.warn(`speaking failed: ${e.message}`));
     /* in the transcript at the moment she began to say it (after a wait for a gap, when the gap came); not at all when
        she never got to say it */
+    /* a refusal from the floor, or no clip of the answer ever began to play (stopped during the lookup, the voice
+       failed, `speak` off, the session ended meanwhile): not said aloud (code review CR-4). Before, only the floor's
+       refusal counted, so an answer nobody heard was written down as said and fed the echo guard. */
     const unsaid = floor !== null && floor !== "go";
-    /* what she really said for it, for the echo check: her reaction and her "I'm ready", not the answer (review 3) */
-    if (unsaid) this.lastSaid = [ackText, qc.cutIn].filter(Boolean).join(" ") || saidBefore;
-    if (!unsaid) {
-      this.transcript.add({ at: floor === "go" && floorAt && floorAt > (times.written ?? 0) ? floorAt : (times.written ?? this.now()), speaker: "Angel", role: "angel", text: heard, kind: "angel" });
-      this.lastSaid = heard;
-    }
+    /* code review CR-4: an answer goes into the transcript as said only once a clip of it really began to play
+       (`times.voice`), never after the session's end (the transcript was closed and rewritten then); one that was
+       only written is kept as written only; before, any answer the floor hadn't refused was recorded as said */
+    const saidAt = floor === "go" && floorAt && floorAt > (times.written ?? 0) ? floorAt : (times.written ?? this.now());
+    let recorded = false;
+    const recordSaid = () => {
+      if (recorded || this.ended || times.voice == null) return;
+      recorded = true;
+      this.transcript.add({ at: saidAt, speaker: "Angel", role: "angel", text: heard, kind: "angel" });
+    };
+    const writtenOnly = () => {
+      if (recorded || this.ended || !posted || times.voice != null || this.stoppedSince(saidAt)) return;
+      recorded = true;
+      this.transcript.add({ at: saidAt, speaker: "Angel", role: "angel", text: heard, kind: "angel", typed: true });
+    };
+    /* what she really said for it, for the echo check: her reaction and her "I'm ready", not the answer (review 3);
+       the answer itself when it is on its way out (still queued behind another answer counts) */
+    if (unsaid || (times.voice == null && !lastPlayed)) this.lastSaid = [ackText, qc.cutIn].filter(Boolean).join(" ") || saidBefore;
+    else this.lastSaid = heard;
+    if (!unsaid) recordSaid();
     const since = t => (t == null ? "n/a" : `${((t - began) / 1000).toFixed(1)} s`);
     /* the silences between the clips of this answer, so a choppy-sounding one can be told apart: a long gap is a
        sentence whose voice wasn't ready yet, a short one is the join between clips (Rhea, 2026-11-15) */
@@ -1099,8 +1133,11 @@ export class Session {
     if (!lastPlayed) {
       if (this.cfg.speak) startLog();
       if (quiet && !this.stoppedSince(at)) await post();
+      writtenOnly();
       return;
     }
+    /* queued behind another answer: recorded once it has played, if it did */
+    if (!recorded) Promise.resolve(lastPlayed).then(() => { recordSaid(); writtenOnly(); }, () => { recordSaid(); writtenOnly(); });
     /* the person she answered may reply without her name, from when this answer ends (the limit is set above) */
     Promise.resolve(lastPlayed).then(() => {
       startLog();
@@ -1263,7 +1300,9 @@ export class Session {
     /* written only when she may need it: the table busy now, or once it is (nothing is paid for a just-said line) */
     let readyMade = null;
     const makeReady = () => readyMade ??= (!this.readyLine ? Promise.reject(new Error("nothing to write it"))
-      : qc.chat && qc.unnamed ? Promise.reject(new Error("unasked small talk has none")) : Promise.resolve()
+      : qc.chat && qc.unnamed ? Promise.reject(new Error("unasked small talk has none"))
+      /* a paid call like any other: never past a cap (code review CR-8) */
+      : this.overCap() ? Promise.reject(new Error("over a spending cap")) : Promise.resolve()
       .then(() => this.readyLine({ question: qc.meaning || qc.question, asker: who, earlier: this.readies.slice(-5) }))
       .then(async r => {
         this.costs.claude += r?.dollars ?? 0;

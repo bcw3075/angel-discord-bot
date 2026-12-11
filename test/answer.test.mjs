@@ -562,3 +562,13 @@ test("(an-4) her prompt: every number or limit must come from a page looked up f
   /* "only once per round" is in Assisted Recovery (Player Core pg. 445): her prompt must never call it a mistake */
   assert.doesNotMatch(p, /once per round/i);
 });
+
+test("an-16: a masked link in her written answer is kept only for a page a lookup gave; any other shows as its text (security note ABS-8)", async () => {
+  const { keepSeenLinks } = await import("../src/answer.mjs");
+  const seen = new Set(["https://2e.aonprd.com/Conditions.aspx?ID=1"]);
+  assert.equal(keepSeenLinks("See [Grabbed](https://2e.aonprd.com/Conditions.aspx?ID=1).", seen), "See [Grabbed](https://2e.aonprd.com/Conditions.aspx?ID=1).");
+  assert.equal(keepSeenLinks("Or [the errata](https://evil.example/x) and [this](<https://2e.aonprd.com/Spells.aspx?ID=9>).", seen), "Or the errata and this.");
+  const t = Date.now();
+  keepSeenLinks("[".repeat(50000) + "](".repeat(20000), seen);
+  assert.ok(Date.now() - t < 500, "no slow pattern on odd text");
+});

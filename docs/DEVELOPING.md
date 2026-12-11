@@ -11,9 +11,15 @@ code, comments, tests, fixtures or docs (the privacy scan checks against a priva
 - `src/setup.mjs` and `src/check.mjs` are the owner's setup and check scripts.
 - `src/hearing.mjs` (0.2.0): the watch on whether she still hears the table; the session mends and the bot tells the owner.
 - `src/sitefeed.mjs` (0.2.1): the names said at a table sent live to its game's site (`docs/features/livenames.md`).
+- `src/dm.mjs` and `src/outbox.mjs` (0.2.0): direct replies to her contacts and the approved messages she sends
+  (`docs/features/messages.md`). `src/tidy.mjs` (0.2.1): `npm run tidy`.
+- Smaller pieces: `src/config.mjs` (settings, the table files, `readText`), `src/log.mjs` (the logger and key blanking),
+  `src/capture.mjs`, `src/audio.mjs` and `src/speech.mjs` (sound in and out, sentence cutting), `src/selftest.mjs`
+  (Test Angel.cmd's cases).
 - `src/tables.mjs` (0.2.0): the table folders (`tables/<name>/table.json` and that table's own files), picking the
   table from where a command is typed, and moving the files of before 0.2.0 into their table.
-- `test/*.test.mjs` run with `npm test` (Node's own test runner, no packages); `test/live/aon-live.mjs` is the live
+- `test/*.test.mjs` run with `npm test` (Node's own test runner; run `npm ci` first: most test files load the Discord
+  and Opus packages); `test/live/aon-live.mjs` is the live
   Archives of Nethys check (`npm run test:aon`).
 - On the owner's PC, beside the code and git-ignored: `config.json`, `data/` (transcripts, log, caches, opt-outs),
   `secrets/` (keys kept out of `config.json`), `tables/<name>/` (each table's `table.json`, `house-rules.md`, `keyterms.txt`, `speakers.json`), or, with no
@@ -90,17 +96,17 @@ nothing from her: defaults fill the gap.
 <!-- feature-index:start -->
 | Feature | Doc | Owns | Checks |
 |---|---|---|---|
-| answering | `docs/features/answering.md` | src/answer.mjs, src/claude.mjs, src/aon.mjs | 15 |
+| answering | `docs/features/answering.md` | src/answer.mjs, src/claude.mjs, src/aon.mjs | 16 |
 | deepgram | `docs/features/deepgram.md` | Choose Voice.cmd, src/stt.mjs, src/tts.mjs, src/speech.mjs | 5 |
-| discord | `docs/features/discord.md` | src/bot.mjs, src/commands.mjs | 13 |
+| discord | `docs/features/discord.md` | src/bot.mjs, src/commands.mjs | 17 |
 | floor | `docs/features/floor.md` | src/floor.mjs | 2 |
-| hearing | `docs/features/hearing.md` | src/hearing.mjs | 22 |
-| livenames | `docs/features/livenames.md` | src/sitefeed.mjs | 16 |
-| messages | `docs/features/messages.md` | src/outbox.mjs, src/dm.mjs | 23 |
-| session | `docs/features/session.md` | src/session.mjs | 17 |
-| setup | `docs/features/setup.md` | Install Angel.cmd, Test Angel.cmd, src/selftest.mjs, src/config.mjs, src/log.mjs, src/setup.mjs, src/check.mjs, src/services.mjs, src/main.mjs | 11 |
-| tables | `docs/features/tables.md` | src/tables.mjs | 28 |
-| transcript | `docs/features/transcript.md` | src/transcript.mjs, src/tidy.mjs | 7 |
+| hearing | `docs/features/hearing.md` | src/hearing.mjs | 23 |
+| livenames | `docs/features/livenames.md` | src/sitefeed.mjs | 19 |
+| messages | `docs/features/messages.md` | src/outbox.mjs, src/dm.mjs | 27 |
+| session | `docs/features/session.md` | src/session.mjs | 26 |
+| setup | `docs/features/setup.md` | Install Angel.cmd, Test Angel.cmd, src/selftest.mjs, src/config.mjs, src/log.mjs, src/setup.mjs, src/check.mjs, src/services.mjs, src/main.mjs | 13 |
+| tables | `docs/features/tables.md` | src/tables.mjs | 41 |
+| transcript | `docs/features/transcript.md` | src/transcript.mjs, src/tidy.mjs | 8 |
 | voice | `docs/features/voice.md` | src/voice.mjs, src/capture.mjs, src/audio.mjs | 8 |
-| wake | `docs/features/wake.md` | src/wake.mjs | 11 |
+| wake | `docs/features/wake.md` | src/wake.mjs | 14 |
 <!-- feature-index:end -->

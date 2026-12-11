@@ -318,3 +318,14 @@ test("(lm-16) review 16: lines pushed while a send is under way, then the send f
   await sending;
   assert.ok(f.waiting.reduce((n, t) => n + t.length + 1, 0) <= 40000);
 });
+
+test("lm-19: the site feed never follows a redirect, so its key and the table's lines can't be sent on to another address (security note ABS-7)", async () => {
+  const s = site(), redirects = [];
+  const inner = s.fetchImpl;
+  s.fetchImpl = (url, opts) => { redirects.push(opts.redirect); return inner(url, opts); };
+  const f = make(s);
+  f.push({ at: 1, speaker: "Mira", text: "We go to the old mill.", kind: "voice", userId: "p1", role: "player" });
+  await f.tick();
+  assert.ok(redirects.length >= 1);
+  assert.ok(redirects.every(r => r === "error"));
+});

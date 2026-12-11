@@ -9,7 +9,7 @@ import { DEFAULTS } from "../src/config.mjs";
 import { tonePackets, sleep } from "./helpers.mjs";
 class FakeVoice extends EventEmitter {
   constructor() { super(); this.spoken = []; this.stops = 0; this.echo = false; this.speakMs = 0; this.periods = []; }
-  speak(clips) { this.spoken.push(...clips.map(String)); if (!this.speakMs) return Promise.resolve(); this.periods.push([Date.now(), null]); return sleep(this.speakMs * clips.length).then(() => { this.periods.at(-1)[1] = Date.now(); }); }
+  speak(clips, { onStart } = {}) { onStart?.(); this.spoken.push(...clips.map(String)); if (!this.speakMs) return Promise.resolve(); this.periods.push([Date.now(), null]); return sleep(this.speakMs * clips.length).then(() => { this.periods.at(-1)[1] = Date.now(); }); }
   ownSpeech() { return this.periods; } stopSpeaking() { this.stops++; } inEchoWindow() { return this.echo; } ignore() {} leave() {}
 }
 const made = [];
