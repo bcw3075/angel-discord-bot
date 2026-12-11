@@ -67,4 +67,5 @@ Answering: Claude with the conversation, the house rules and Archives of Nethys 
 - A legacy entry's `remaster_id` can point to a different kind of entry (an old class feature now inside its class page): hence `oldName` only for the same category.
 
 ## Open items
+- The self-test of 0.2.2 (2026-12-11) caught a slip in a spoken answer to "Angel, grapple?": "fail and nothing happens", where a failure on a target already held ends the grab; her written answer had it right. Spoken answers can drop a clause the written one keeps; watch for it in the next self-tests before changing the prompt.
 - Phase 2 (design doc): the party's sheets through the bridge, player-safe campaign facts, answers only the GM sees.
