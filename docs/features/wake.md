@@ -47,6 +47,7 @@ Knowing when someone is talking to Angel: a free text check for her name, then a
 - (wk-1) {live} in play, "Angel, ..." questions are answered, and at least five in-game uses of "angel" or "angelic" and the word "angle" get no answer.
 - (wk-2) {live} "Angel?" followed by the question as its own sentence gets one answer.
 - (wk-3) {unit} names, stop phrases (and what is not a stop), reading the model's reply, the fallback on the bare words when the model can't be reached, and every text reader (these, `typedQuestion`, `speakable`) staying fast on 4,000 characters of odd text (`test/wake.test.mjs`).
+- (wk-19) {unit} a stop followed by a short question ("Angel, never mind, what's flanking?", "Angel, stop. Grapple?") is not a pure stop and goes to the model check; after a stop, "It's..." and "This spell..." keep their first word, while "stop it." and "never mind that," still drop it; fast on odd text (code review CR-5, CR-13, `test/wake.test.mjs`).
 
 ## Traps
 - The fallback once read the speaker-prefixed line ("Mira: Angel, ...") and so never matched: every spoken question was lost whenever the check failed (review M1, 2026-11-13). Hence `bareText`, and a test with the prefix.

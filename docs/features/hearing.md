@@ -47,6 +47,7 @@ Is she still hearing the table? A watch on what becomes of each piece of speech;
 - (hr-19) {live} a rejoin on the owner's PC: the log shows "rejoining the voice channel", then "back in the voice channel", the session goes on and later talk is in the transcript. It has never been seen live; `/angel rejoin` (hr-20, hr-21, dc-14) makes one happen on purpose, through the same leave and join.
 - (hr-17) {live} on the owner's PC with four or more people talking in the voice channel for ten minutes: every speaker's words are in the transcript and the log has no "couldn't be decoded".
 - (hr-18) {live} a warning really reaches the owner: with the owner's direct messages from the server switched off, a warning pings the owner in the session's channel.
+- (hr-23) {unit} decode trouble on top of transcriber trouble: a piece that decodes again switches the trouble back to the transcriber instead of saying she can hear again; "back" comes once the transcriber answers (code review CR-6, `test/hearing.test.mjs`).
 
 ## Traps
 - `tell` runs the alert in a later microtask, so a test waits before counting messages.

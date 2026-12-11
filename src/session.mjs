@@ -6,6 +6,7 @@
 import { packetsToWav, createDecoder } from "./audio.mjs";
 import { HearingWatch } from "./hearing.mjs";
 import { Transcript } from "./transcript.mjs";
+import { DEFAULTS } from "./config.mjs";
 import { mentionsAngel, isStopRequest, isBareStop, afterStop, parseHold } from "./wake.mjs";
 import { Floor } from "./floor.mjs";
 import { typedAnswer, shortQuestion } from "./answer.mjs";
@@ -107,7 +108,7 @@ export class Session {
         this.hearing.talking(userId, speaking, at);
       } catch { /* not counted */ }
     });
-    this.hearingTimer = setInterval(() => this.hearingTick(), this.cfg.hearingCheckMs ?? 15000);
+    this.hearingTimer = setInterval(() => this.hearingTick(), this.cfg.hearingCheckMs ?? DEFAULTS.hearingCheckMs);
     this.hearingTimer.unref?.();
     if (this.listenOnly) return;
     if (this.cfg.busyTable !== false) {
@@ -516,7 +517,7 @@ export class Session {
       const said = turns.filter(t => t.voice === other).reduce((a, t) => a + Math.max(0, t.end - t.start), 0);
       if (said >= 1.5) cued.set(other, otherName);
     }
-    const holdMs = this.cfg.sharedHoldMs ?? 20000;
+    const holdMs = this.cfg.sharedHoldMs ?? DEFAULTS.sharedHoldMs;
     const label = n => (n ? (n === account ? n : `${n} (on ${account})`) : account);
     const out = [];
     for (const t of turns) {

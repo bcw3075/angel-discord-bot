@@ -65,6 +65,9 @@ export const DEFAULTS = Object.freeze({
   busyFirstWaitMs: 2000,
   busyGapMs: 1500,
   busyMaxHoldMs: 60000,
+  /* how often the hearing watch looks (src/hearing.mjs), and how long a "This is <name>" cue on a shared account holds */
+  hearingCheckMs: 15000,
+  sharedHoldMs: 20000,
   sessionThread: true,
   /* Angel stops listening and answering for the rest of the session past this */
   maxSessionDollars: 5,

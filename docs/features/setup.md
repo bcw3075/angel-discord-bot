@@ -46,6 +46,8 @@ Settings, keys and the owner's own files; the setup and check scripts; the logge
 - (st-4) {live} `Start Angel.cmd` starts her; Ctrl+C ends a running session with its summary posted and the window closes; with no `config.json` it stops with the setup message instead of looping; renamed `node_modules` (a run before `npm install`) stops with the npm install message.
 - (st-6) {live} `Install Angel.cmd` on the owner's PC runs from the Node check to `npm run check`, and each pasted key is answered with its start, end and length.
 - (st-5) {unit} the paste summary, asking again for a key that looks wrong, defaults and merging, what setup saves, settings typed as text, a broken, BOM-prefixed or UTF-16 `config.json`, the table's files and their report, the FAIL advice, odd-looking keys, the time limit, keys blanked in the log, the invite link (`test/setup.test.mjs`).
+- (st-14) {unit} keys are blanked as written, URL-escaped, base64-encoded and cut short; `npm run check` and `npm run setup` blank what they print (`setSecrets`, `guardConsole`; `test/log.test.mjs`). A session that can't start posts a fixed sentence, the detail goes to the log.
+- (st-15) {unit} a `config.json` that can't be read says where the mistake is (line and column), never the text the parser quotes (`whereInText`, `test/log.test.mjs`).
 
 ## Traps
 - A rules fact written into a self-test pattern from memory was wrong: "resistance to all damage applies to each type" is the old rule; Player Core's Resistance on Archives of Nethys now says it is used once, against one type the target chooses (read 2026-11-14). Every fact in `CASES` is read from the real entry before it goes in.

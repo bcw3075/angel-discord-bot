@@ -84,6 +84,9 @@ One game session from join to leave: speech to transcript, the wake check, answe
 
 - (se-22) {unit} the quiet test: a near-cut-off quiet piece is transcribed on the side, counted and paid for, still counted as quiet, never in the transcript or told to the hearing watch; the `quiet test:` line at the end after the last side transcription; nothing at all when off; the line's samples cut and capped, failures counted, unknown members told apart (`test/session.test.mjs`); `packetsToWav` keeps `probe` only within `probeDb` (`test/audio.test.mjs`).
 - (se-23) {live} on the owner's PC, one session at the table with `quietTest` on: the log has a `quiet test:` line after `pieces by speaker`, and the transcript has no line from a quiet piece.
+- (se-24) {unit} an answer is in the transcript as said only once a clip of it began to play; one that was only written (her voice failed, `speak` off) is kept as written only and is not what she "last said"; nothing is added after the session ended (code review CR-4, `test/session.test.mjs`).
+- (se-25) {unit} past a spending cap the quiet test makes no side transcription and her "I'm ready" line is not asked for (code review CR-8, `test/session.test.mjs`); `settled()` waits for every paid call still running, which the bot books after the end (dc-18).
+- (se-26) {unit} a held long question whose last piece the transcriber fails on is checked and answered at once with what was heard, not after the long timer (code review CR-14, `test/session.test.mjs`).
 
 ## Traps
 - Pieces of speech go through `toWav` and `transcribe`, never straight to `packetsToWav` or `stt`: those two tell the hearing watch how each piece went (docs/features/hearing.md).

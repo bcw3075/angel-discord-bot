@@ -32,6 +32,7 @@ The session's transcript: every line with its time and speaker, kept in order, w
 - (tr-12) {unit} the tidied file and its note, jsonl and memory untouched (the lines compared before and after), each line's `end` from the session (`test/session.test.mjs`, `test/tables.test.mjs`), `npm run tidy`, from a folder with a space and over a half-written line (`test/transcript.test.mjs`).
 - (tr-13) {live} after a real session, `transcript.md` reads as whole sentences without the "mhmm"s and `transcript.jsonl` still has every piece. Tried 2026-11-26 on the 2026-11-25 session's jsonl with `npm run tidy`: 942 pieces became 622 lines (167 left out, 155 joined, after review 11); still to see from a session's own end.
 - (tr-2) {unit} ordering, the window, `before`, the files and the rewrite in order at the end (`test/transcript.test.mjs`); no folder with `saveTranscript` off (`test/bot.test.mjs`).
+- (tr-14) {unit} a second session started in the same minute gets its own folder (`_2`, `_3`...), so neither loses lines from `transcript.md` at its end (code review CR-1; `freshDir`, `test/transcript.test.mjs`). An answer of hers that was only written is kept as "Angel (written only)" (`typed`; se-24).
 
 ## Traps
 
