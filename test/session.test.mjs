@@ -1347,3 +1347,30 @@ test("se-24: an answer that comes back after the session ended adds nothing to t
   assert.equal(s.transcript.lines.filter(l => l.kind === "angel").length, 0);
   assert.equal(s.transcript.lines.length, before);
 });
+
+test("se-25: past a cap, the quiet test makes no side transcription and her 'I'm ready' line is not paid for (code review CR-8)", async () => {
+  const { s } = setup({ cfg: { maxSessionDollars: 0.01 }, extra: { quietTest: true } });
+  await s.start();
+  s.costs.claude = 0.02;
+  let paid = 0;
+  s.stt = async () => { paid++; return { text: "x", seconds: 1 }; };
+  s.probeQuiet("p1", { probe: Buffer.from("x"), durationMs: 500 });
+  await settle();
+  assert.equal(paid, 0, "no paid side transcription past the cap");
+  assert.equal(s.capped, true);
+});
+
+test("se-26: a held long question whose last piece the transcriber fails on is answered at once, not after the long timer (code review CR-14)", async () => {
+  const { s, voice, gates, asked } = setup({ heard: ["Angel, I'd like to know how resistance works against fire and cold?"], cfg: { maxUtteranceSeconds: 5, followUpMs: 1000 } });
+  await s.start();
+  const t = Date.now();
+  voice.emit("speech", { userId: "p1", packets: tonePackets(1), startedAt: t, final: false });
+  await settle();
+  assert.equal(s.pending.size, 1, "held for its last piece");
+  s.stt = async () => { throw new Error("transcriber down"); };
+  voice.emit("speech", { userId: "p1", packets: tonePackets(1), startedAt: t + 5000, final: true });
+  await settle(); await s.answering;
+  assert.equal(gates.length, 1, "checked with what was heard");
+  assert.equal(asked.length, 1, "and answered");
+  assert.equal(s.pending.size, 0);
+});

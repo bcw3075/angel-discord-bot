@@ -15,7 +15,7 @@ import { readSpeakers, writeSpeakers, readText, DATA_DIR, LOCAL_FILES } from "./
 import { loadTables, pickTable, tableChoices, namedBy, onServer, pinServers, describeTable, TABLES_DIR } from "./tables.mjs";
 import { inviteUrl } from "./setup.mjs";
 import { Outbox, placesOf } from "./outbox.mjs";
-import { DirectReplies } from "./dm.mjs";
+import { DirectReplies, readPins, pinContact } from "./dm.mjs";
 
 const EPHEMERAL = { flags: MessageFlags.Ephemeral };
 const NO_PINGS = { allowedMentions: { parse: [], repliedUser: false } };
@@ -101,7 +101,9 @@ export class AngelBot {
 
   async login(intents) {
     /* a direct-message channel isn't cached before its first message: without the Channel partial none arrives */
-    const client = new Client({ intents, partials: [Partials.Channel] });
+    /* nobody is pinged by anything she posts or edits unless that call names them itself: an edit given a plain
+       string falls back to the client's setting (security note ABS-8; there was none, so edits could ping) */
+    const client = new Client(clientOptions(intents));
     client.once(Events.ClientReady, c => this.onReady(c).catch(e => this.log.error(e)));
     /* invited to another table's server while running (0.2.0): /angel is set up there at once */
     client.on(Events.GuildCreate, g => this.onNewServer(g).catch(e => this.log.error(e)));
@@ -210,7 +212,7 @@ export class AngelBot {
   }
 
   /* one approved message: a direct message to the bot's owner or a user, or a post in a text channel. No pings. */
-  async sendOut({ to, text }) {
+  async sendOut({ to, text, contact = null }) {
     const c = this.client ?? this.readyClient;
     if (!c) throw new Error("not logged in to Discord");
     const content = { content: text, allowedMentions: { parse: [] } };
@@ -222,8 +224,20 @@ export class AngelBot {
     } else if (to.user) {
       user = await c.users.fetch(to.user);
     } else if (to.username) {
-      user = await this.findUser(to.username);
-      if (!user) throw new Error(`no one with the username ${to.username} on a server I'm in`);
+      /* a contact named by username goes to the person first pinned for it, never to whoever holds the username today
+         (security note ABS-1); the first send searches and pins */
+      const name = contact ?? to.username;
+      const pins = readPins(this.dataDir);
+      if (pins instanceof Error) throw new Error(`contact-ids.json can't be read (${pins.message}); not sent by username until it's fixed`);
+      if (pins[name]) {
+        user = await c.users.fetch(String(pins[name])).catch(() => null);
+        if (!user) throw new Error(`couldn't reach ${name} (${pins[name]}), the person first seen with that username`);
+      } else {
+        user = await this.findUser(to.username);
+        if (!user) throw new Error(`no one with the username ${to.username} on a server I'm in`);
+        const e = pinContact(this.dataDir, name, user.id);
+        if (e) throw new Error(`couldn't keep ${name}'s id (${e.message}); not sent, so it can't go to someone else later`);
+      }
     }
     if (user) {
       const m = await user.send(content);
@@ -572,7 +586,7 @@ export class AngelBot {
               return place.send({ content: `<@${owner.id}> ${note}`, allowedMentions: { parse: [], users: [owner.id], repliedUser: false } });
             }).catch(e => log.warn(`couldn't ping the owner about the lost connection: ${e.message}`));
           }
-          this.end(i.guildId, why === "deaf" ? "kept going deaf" : "voice connection lost");
+          this.end(i.guildId, why === "deaf" ? "kept going deaf" : "voice connection lost").catch(e => this.log.error(`ending the session failed: ${e.message}`));
         });
         voice.on("rejoined", e => { session.rejoined(e).catch(err => log.warn(`after rejoining: ${err.message}`)); });
         this.sessions.set(i.guildId, { session, table, byName: !!pick.byName, feed, guild: i.guild ?? null, ownerId: owner?.id ?? null, voiceChannelId: channel.id, textChannel, home, thread, emptyTimer: null });
@@ -611,7 +625,8 @@ export class AngelBot {
         const t = made?.();
         if (t?.delete) await t.delete().catch(() => {});
         log.error(`couldn't start the session: ${e.message}`);
-        return i.editReply(`I couldn't start the session: ${e.message}`).catch(() => {});
+        /* the detail is in the log; the channel gets a fixed sentence (security note ABS-6: nothing blanks this path) */
+        return i.editReply("I couldn't start the session. The reason is in my log; try `/angel join` again in a moment.").catch(() => {});
       }
       log.info(`session started in ${channel.guild.name} / ${channel.name}${table.legacy ? "" : ` (table ${table.name}${pick.byName ? ", picked by name" : ""}, ${table.answers ? "answering" : "listening only"})`}`);
     } finally {
@@ -635,8 +650,9 @@ export class AngelBot {
     }
     this.addSpend(s.dollars);
     this.bookLive();
-    /* a check or an answer still running when it ended can add a few cents afterwards: book those too */
-    live.session.answering.finally(() => this.addSpend(live.session.spent() - s.dollars));
+    /* a check, an answer or a transcription still running when it ended can add a few cents afterwards: book those
+       too (code review CR-8: every paid call, not only the answer), and never let a failure there go unhandled */
+    live.session.settled().then(() => this.addSpend(live.session.spent() - s.dollars)).catch(e => this.log.warn(`couldn't book the session's late costs: ${e.message}`));
     this.log.info(`session ended (${why}): ${JSON.stringify(s)}`);
     /* the cost is posted only on the owner's own server (or where table.json says "costs": "channel"); anywhere else
        the table sees the summary without it and the owner gets the cost by direct message (Rhea, 2026-11-28: "When
@@ -737,13 +753,13 @@ export class AngelBot {
          it stopped the rejoin half-way, so she never came back (review 2 of the hearing watch; the rejoin of 0.1.3
          had never run live) */
       if (live.session?.voice?.rejoining) return;
-      this.end(newState.guild.id, "removed from the voice channel");
+      this.end(newState.guild.id, "removed from the voice channel").catch(e => this.log.error(`ending the session failed: ${e.message}`));
       return;
     }
     const channel = newState.guild.channels.cache.get(live.voiceChannelId);
     const people = channel?.members?.filter(mb => !mb.user.bot).size ?? 0;
     if (people === 0 && !live.emptyTimer) {
-      live.emptyTimer = setTimeout(() => this.end(newState.guild.id, "the voice channel emptied"), this.cfg.leaveWhenEmptySeconds * 1000);
+      live.emptyTimer = setTimeout(() => this.end(newState.guild.id, "the voice channel emptied").catch(e => this.log.error(`ending the session failed: ${e.message}`)), this.cfg.leaveWhenEmptySeconds * 1000);
     } else if (people > 0 && live.emptyTimer) {
       clearTimeout(live.emptyTimer); live.emptyTimer = null;
     }
@@ -776,6 +792,12 @@ export function noTableText(pick) {
   if (pick?.why === "byNameOnly") return `This server's tables are only used when picked by name (${pick.names.join(", ")}). Use \`/angel join\` with its table choice.`;
   if (pick?.why === "several") return `More than one table is set up on this server (${pick.names.join(", ")}), and none names this channel. Use the channel of your table.`;
   return "No table is set up for this channel, so I don't join or answer here.";
+}
+
+/* the Discord client's options: a direct-message channel isn't cached before its first message, so without the
+   Channel partial none arrives; and pings off by default (security note ABS-8) */
+export function clientOptions(intents) {
+  return { intents, partials: [Partials.Channel], allowedMentions: { parse: [], repliedUser: false } };
 }
 
 /* brackets and parentheses dropped, spaces tidied */

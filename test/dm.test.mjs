@@ -377,3 +377,20 @@ test("with nothing sent she has one block; every sent message is searchable, the
   assert.match(hit, /Feature doc: table > Rests/);
   assert.deepEqual(toldMessages("/no/such/dir", [{ name: "x" }]), []);
 });
+
+test("ms-24: a reply cut off before the end of its JSON sends the words of its reply, never the raw JSON (code review CR-15)", () => {
+  const cut = readReply('{"reply": "The sheet has a new tab for spells,\\nand the GM can', );
+  assert.ok(!/[{}"]/.test(cut.reply.split(" … ")[0].slice(0, 5)), "no JSON at the start");
+  assert.match(cut.reply, /^The sheet has a new tab for spells,\nand the GM can … \(that got cut off/);
+  assert.match(cut.forOwner, /cut off/);
+  assert.equal(readReply('{"rep').reply, "Sorry, my reply got cut off. Could you ask me again?");
+  assert.match(readReply('{"reply": "ends on an escape \\').reply, /^ends on an escape … /);
+});
+
+test("ms-27: a damaged contact-ids.json answers no one by username and is not written over (security note ABS-9)", async () => {
+  const { d, dir, replies } = setup({ contacts: { gm: { username: "Some_GM", notes: "site.md" } } });
+  fs.writeFileSync(path.join(dir, "contact-ids.json"), "{ broken");
+  const r = await d.onDirect({ userId: "222222222222222222", username: "some_gm", text: "hi", reply: async t => { replies.push(t); } });
+  assert.equal(r.answered, false);
+  assert.equal(fs.readFileSync(path.join(dir, "contact-ids.json"), "utf8"), "{ broken", "left for the owner to look at");
+});

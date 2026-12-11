@@ -203,3 +203,45 @@ test("a refused send says to look in Discord before sending it again", async () 
   await ob.poll();
   assert.match(read("failed", "b.json").check, /Look in Discord/);
 });
+
+test("ms-25: a contact by username goes to the person first pinned for it, not to whoever holds the username later; a damaged pin file sends nothing (security notes ABS-1, ABS-9)", async () => {
+  const out = [];
+  const member = (username, id) => ({ user: person(id, username, out) });
+  const guild = members => ({ name: "A", members: { search: async ({ query }) => new Map(members.filter(m => m.user.username.includes(query)).map(m => [m.user.id, m])) } });
+  const first = person("111111111111111111", "some_gm", out);
+  const holders = [member("some_gm", "111111111111111111")];
+  const users = new Map([["111111111111111111", first]]);
+  const b = bot({ guilds: { cache: new Map([["a", guild(holders)]]) }, users: { fetch: async id => users.get(id) ?? Promise.reject(new Error("unknown user")) } });
+  await b.sendOut({ to: { username: "some_gm" }, text: "one", contact: "gm" });
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(b.dataDir, "contact-ids.json"), "utf8")), { gm: "111111111111111111" }, "pinned at the first send");
+  /* the username changes hands: the search would now find a stranger */
+  const stranger = [];
+  holders.splice(0, 1, { user: person("222222222222222222", "some_gm", stranger) });
+  await b.sendOut({ to: { username: "some_gm" }, text: "two", contact: "gm" });
+  assert.deepEqual(out.map(m => m.content), ["one", "two"], "both went to the first person");
+  assert.equal(stranger.length, 0, "nothing to the new holder of the username");
+  /* a damaged pin file: nothing is sent by username */
+  fs.writeFileSync(path.join(b.dataDir, "contact-ids.json"), "{ broken");
+  await assert.rejects(b.sendOut({ to: { username: "some_gm" }, text: "three", contact: "gm" }), /contact-ids\.json can't be read/);
+  assert.equal(out.length, 2);
+});
+
+test("ms-26: a filed message never replaces an earlier one of the same name, and the hourly limit counts what was sent before a restart (code review CR-17)", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "angel-ob-"));
+  const sent = [];
+  const ob = new Outbox({ dir, log: quiet, send: async m => { sent.push(m); return { where: "x", id: "1" }; }, maxPerHour: 2 });
+  for (const n of [1, 2]) {
+    fs.writeFileSync(path.join(dir, "a.json"), JSON.stringify({ to: "owner", text: `msg ${n}` }));
+    fs.utimesSync(path.join(dir, "a.json"), OLD / 1000, OLD / 1000);
+    await ob.poll();
+  }
+  const filed = fs.readdirSync(path.join(dir, "sent"));
+  assert.equal(filed.length, 2, "both kept");
+  /* a restart: the two sent in the last hour still count */
+  const again = new Outbox({ dir, log: quiet, send: async m => { sent.push(m); return { where: "x" }; }, maxPerHour: 2, everyMs: 60000 });
+  again.start(); again.stop();
+  fs.writeFileSync(path.join(dir, "b.json"), JSON.stringify({ to: "owner", text: "msg 3" }));
+  fs.utimesSync(path.join(dir, "b.json"), OLD / 1000, OLD / 1000);
+  await again.poll();
+  assert.equal(sent.length, 2, "the third waits");
+});

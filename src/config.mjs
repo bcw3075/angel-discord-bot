@@ -97,6 +97,16 @@ export function readText(file) {
   return text.replace(/^\uFEFF/, "");
 }
 
+/* "the mistake is near line 3, column 12" from a JSON parser's message, without the text it quotes */
+export function whereInText(text, message) {
+  const m = /line (\d+) column (\d+)/.exec(String(message)) ;
+  if (m) return `the mistake is near line ${m[1]}, column ${m[2]}`;
+  const pos = /position (\d+)/.exec(String(message));
+  if (!pos) return /end of JSON|Unexpected end/i.test(String(message)) ? "it ends too early (something is missing at the end)" : "it isn't valid JSON";
+  const before = String(text).slice(0, Number(pos[1])).split("\n");
+  return `the mistake is near line ${before.length}, column ${before.at(-1).length + 1}`;
+}
+
 /* A setting keeps the kind its default has: "false" typed with quote marks is still false, "$5" is 5. One that
    can't be read that way gets the default and a problem line (npm run check shows it), because a spending cap left
    as text would never trip. */
@@ -122,9 +132,12 @@ function sameKind(key, value, fallback, problems) {
 export function loadConfig(file = CONFIG_PATH) {
   let saved = {};
   if (fs.existsSync(file)) {
-    try { saved = JSON.parse(readText(file)); }
+    let text = "";
+    try { text = readText(file); saved = JSON.parse(text); }
     catch (e) {
-      throw new Error(`${path.basename(file)} can't be read: ${e.message}. Open it in Notepad and fix it near the place named `
+      /* only where the mistake is, never the parser's own message: it quotes the text around the mistake, which can
+         be part of a key (security note ABS-6) */
+      throw new Error(`${path.basename(file)} can't be read: ${whereInText(text, e.message)}. Open it in Notepad and fix it there `
         + "(a missing or extra comma or quote mark is the usual cause), then try again.");
     }
   }

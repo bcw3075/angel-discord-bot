@@ -4,6 +4,7 @@ import readline from "node:readline";
 import { stdin, stdout } from "node:process";
 import { Client, GatewayIntentBits, PermissionsBitField, OAuth2Scopes, Events } from "discord.js";
 import { loadConfig, saveConfig, keyLooksWrong, keyCertainlyWrong, pasteSummary, CONFIG_PATH } from "./config.mjs";
+import { setSecrets, guardConsole, addSecret } from "./log.mjs";
 
 export const INVITE_PERMISSIONS = new PermissionsBitField([
   "ViewChannel", "SendMessages", "EmbedLinks", "ReadMessageHistory", "AddReactions", "Connect", "Speak", "UseVAD",
@@ -37,6 +38,7 @@ export async function askKey(cfg, key, question, askHidden, say) {
     const wrong = keyLooksWrong(key, given);
     if (!wrong || (given === last && !keyCertainlyWrong(key, given))) {
       cfg[key] = given;
+      addSecret(given);
       say(`  Got it: ${pasteSummary(given)}.${wrong ? " Saved as you pasted it twice; npm run check will test it." : ""}`);
       return;
     }
@@ -57,6 +59,9 @@ async function run() {
   let cfg;
   try { cfg = loadConfig(); }
   catch (e) { console.log(e.message); process.exitCode = 1; return; }
+  /* the keys are blanked in everything this script prints, the ones pasted now too (security note ABS-6) */
+  setSecrets(cfg);
+  guardConsole();
   if (!stdin.isTTY) console.log("This window may show what you paste. If it does, close it and use Command Prompt (type cmd in File Explorer's address bar).\n");
   const rl = readline.createInterface({ input: stdin, output: stdout, terminal: stdin.isTTY });
   /* Ctrl+C means stop: nothing is saved */

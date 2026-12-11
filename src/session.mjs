@@ -185,6 +185,16 @@ export class Session {
       : `I've reached today's spending cap${amount(this.cfg.maxDailyDollars)}, so I've stopped listening and answering until tomorrow.`;
   }
 
+  /* every paid call still running settled: the answer, each piece being transcribed (with its cost added), the quiet
+     test's side transcriptions. The bot books what they cost after the end (code review CR-8: before, only the
+     answer was waited for, and a transcription still running at the end never reached the day's ledger). */
+  async settled() {
+    for (let round = 0; round < 3; round++) {
+      await Promise.allSettled([this.answering, ...[...this.heardOrder.values()], ...[...this.transcribing].map(t => t.done), ...this.probing]);
+      if (!this.heardOrder.size && !this.transcribing.size && !this.probing.size) break;
+    }
+  }
+
   /* Past a cap Angel stops paying for anything and says so once; typed questions get a reply saying so. */
   overCap() {
     if (this.capped) return true;
@@ -257,6 +267,8 @@ export class Session {
     if (!q) this.quietBy.set(userId, q = { tried: 0, worded: 0, words: 0, ms: 0, failed: 0, busy: 0, dollars: 0, samples: [] });
     /* at most QUIET_TEST_AT_ONCE at a time, so the side transcriptions can't crowd out the real ones (review 20) */
     if (this.probing.size >= QUIET_TEST_AT_ONCE) { q.busy++; return; }
+    /* a paid call like any other: never past a cap (code review CR-8) */
+    if (this.overCap()) return;
     q.tried++;
     q.ms += piece.durationMs ?? 0;
     const p = Promise.resolve().then(() => this.stt(piece.probe, { names: [...this.names] })).then(heard => {
@@ -432,7 +444,11 @@ export class Session {
     const before = this.heardOrder.get(userId) ?? Promise.resolve();
     let handling = null;
     const turn = before.then(async () => {
-      const heard = await hearing;
+      let heard;
+      /* the transcriber failed on this piece: a held question is released now with what was heard so far, not left
+         to the long timer (code review CR-14) */
+      try { heard = await hearing; }
+      catch (e) { if (final !== false && !this.ended) { handling = this.releaseHold(userId, "they stopped"); handling?.catch?.(() => {}); } throw e; }
       this.costs.stt += this.sttCost(heard.seconds || piece.durationMs / 1000);
       if (!heard.text || this.ended) { if (final !== false && !this.ended) handling = this.releaseHold(userId, "they stopped"); return; }
       const who = this.speakerOf(userId);
@@ -1283,7 +1299,9 @@ export class Session {
     /* written only when she may need it: the table busy now, or once it is (nothing is paid for a just-said line) */
     let readyMade = null;
     const makeReady = () => readyMade ??= (!this.readyLine ? Promise.reject(new Error("nothing to write it"))
-      : qc.chat && qc.unnamed ? Promise.reject(new Error("unasked small talk has none")) : Promise.resolve()
+      : qc.chat && qc.unnamed ? Promise.reject(new Error("unasked small talk has none"))
+      /* a paid call like any other: never past a cap (code review CR-8) */
+      : this.overCap() ? Promise.reject(new Error("over a spending cap")) : Promise.resolve()
       .then(() => this.readyLine({ question: qc.meaning || qc.question, asker: who, earlier: this.readies.slice(-5) }))
       .then(async r => {
         this.costs.claude += r?.dollars ?? 0;

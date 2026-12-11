@@ -20,6 +20,7 @@ import { buildServices } from "./services.mjs";
 import { loadTables, moveOldFiles, answeringTable, describeTable } from "./tables.mjs";
 import { isIntentRefusal } from "./bot.mjs";
 import { runSelfTest, saveReport } from "./selftest.mjs";
+import { setSecrets, guardConsole } from "./log.mjs";
 
 const SAMPLE = "Hi, I'm Angel. Grab your dice: the rules say you're off-guard, so that's a minus two to your armor class.";
 
@@ -202,6 +203,9 @@ async function selfTest(cfg) {
 let cfg;
 try { cfg = loadConfig(); }
 catch (e) { console.log(e.message); process.exit(1); }
+/* the keys are blanked in everything this script prints (security note ABS-6) */
+setSecrets(cfg);
+guardConsole();
 const askAt = process.argv.indexOf("--ask"), setAt = process.argv.indexOf("--set"), setEnv = process.argv.includes("--set-env");
 const setting = askAt < 0 && (setEnv || setAt >= 0);
 const job = setting ? Promise.resolve(setVoice(cfg, setEnv ? process.env.V : process.argv[setAt + 1])) : askAt >= 0 ? ask(cfg, process.argv.slice(askAt + 1).join(" ").trim()) : process.argv.includes("--voices") ? voices(cfg) : process.argv.includes("--selftest") ? selfTest(cfg) : check(cfg);

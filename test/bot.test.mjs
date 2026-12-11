@@ -138,7 +138,7 @@ test("a thread she can't post in, or that takes too long, falls back to the chan
   bot.knowOwner = async () => { throw new Error("boom"); };
   i = interaction(w, "join");
   await bot.onInteraction(i);
-  assert.match(i.edits.at(-1), /couldn't start the session: boom/);
+  assert.match(i.edits.at(-1), /couldn't start the session\. The reason is in my log/);
   assert.equal(bot.sessions.has("g1"), false);
   assert.equal(FakeVoiceLink.made.at(-1).left, true, "voice is left");
 });
@@ -727,4 +727,29 @@ test("dc-17: /angel optout that can't be saved says so instead of 'Done' alone, 
   fs.rmdirSync(bot.optoutFile);
   assert.equal(bot.saveOptout(), true);
   assert.deepEqual(JSON.parse(fs.readFileSync(bot.optoutFile, "utf8")), ["p1"]);
+});
+
+test("dc-18: a transcription still running at the end is booked when it finishes, not only the answer (code review CR-8)", async () => {
+  const w = world(), { bot } = makeBot();
+  await bot.onInteraction(interaction(w, "join"));
+  const session = bot.sessions.get("g1").session;
+  let release;
+  const done = new Promise(r => { release = r; });
+  session.transcribing.add({ at: Date.now(), done });
+  await bot.end("g1", "test");
+  const booked = bot.spentToday();
+  session.costs.stt += 0.03;
+  session.transcribing.clear();
+  release(); await sleep(5);
+  assert.ok(Math.abs(bot.spentToday() - booked - 0.03) < 1e-9);
+});
+
+test("dc-19: the client's default stops pings, so an edit given a plain string carries no-ping too (security note ABS-8)", async () => {
+  const { Client, MessagePayload } = await import("discord.js");
+  const { clientOptions } = await import("../src/bot.mjs");
+  const client = new Client(clientOptions([]));
+  try {
+    const body = MessagePayload.create({ client }, "**Sam asked:** <@123> what is @everyone flanking?").resolveBody().body;
+    assert.deepEqual(body.allowed_mentions, { parse: [], replied_user: false });
+  } finally { await client.destroy(); }
 });
