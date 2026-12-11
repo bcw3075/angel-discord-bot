@@ -4,7 +4,7 @@ The owner asked for an in-depth review of every project: bugs, poorly written co
 
 **How to use this file.** It is a working list. Each finding has an id (CR-1, CR-2...), a severity, where it is, what is wrong, why it matters, a suggested fix, and how it was checked. Nothing here has been fixed: the review changed no code and no other file. When a thread fixes a finding, it changes that finding's **Status** line to `done <date>, <commit>` in place, so the list stays true. Read the code again before acting on a finding: line numbers are those of the state reviewed and will move. One trap: the build tools' doc check searches the whole repo for the names in the feature docs, this file included. When a fix deletes code that a finding here names, edit the finding too, or this file will hide a stale name from the check.
 
-**State reviewed:** `main` at `656a818` (2026-12-07), a full clone in a cloud sandbox, Node 22, no packages installed. The owner's PC, her Discord and the running bot were not touched or read.
+**State reviewed:** `main` at `656a818` (2026-12-07), a full clone in a cloud sandbox, Node 22. The first pass ran with no packages installed. A second pass the same day, at the owner's request, installed the packages from the lockfile (`npm ci --ignore-scripts`) and ran the full tests; its results are in the "Checked" lines and in the last section. The owner's PC, her Discord and the running bot were not touched or read.
 
 **Security notes are kept privately**, not in this public repo. This file holds the ordinary findings only.
 
@@ -83,7 +83,7 @@ The owner asked for an in-depth review of every project: bugs, poorly written co
 - **What is wrong:** after an answer is ready, the transcript line for Angel and `lastSaid` are skipped only when the floor result is a refusal (`floor !== null && floor !== "go"`). When no clip ever reached the floor (she was stopped during the lookup, the voice call failed, `speak` is false, or the session ended meanwhile) `floor` is still `null`, so the answer is recorded as spoken. It can also be appended after `close()` has already rewritten the file.
 - **Why it matters:** the transcript says she said something nobody heard; `lastSaid` feeds the echo guard and the reply window, so the next few lines can be judged against words that were never spoken; a recap built from the transcript repeats the error.
 - **Suggested fix:** record what was actually played. Keep a flag set when the first clip starts, and write the line as spoken only then; otherwise write it with a kind that says it was typed only (or not at all when stopped). Don't add lines once the session has ended.
-- **Checked:** reviewer (reproduced with stand-ins: stop during lookup, a failed voice call, and a session ended mid-answer); the lines were read.
+- **Checked:** run (second pass: with the voice call failing, the transcript held Angel's answer with no clip spoken and `lastSaid` set; and a line was appended to `transcript.md` after the session had ended). First found and reproduced by a reviewer.
 
 ### CR-5 (Medium): a stop followed by a short question drops the question
 
@@ -110,7 +110,7 @@ The owner asked for an in-depth review of every project: bugs, poorly written co
 - **What is wrong:** `readJson` gives the fallback for any failure, including a file that exists but can't be parsed. For the spending ledger the fallback is an empty object, so a damaged file reads as "nothing spent today". The write side was made safe against half-written files (the comment at `:758-760` says exactly why), but the read side still treats damage as empty, and nothing is logged.
 - **Why it matters:** `maxDailyDollars` is the owner's protection against a runaway day. A damaged ledger turns it off for the rest of the day without a word.
 - **Suggested fix:** tell "no file" from "can't read the file". When the ledger exists but can't be parsed: log an error, keep the bad file aside (`spend.json.bad`), and count the day as at its cap until the owner looks (fail closed), or at least alert her. Add a test for it; none exists (CR-23).
-- **Checked:** read.
+- **Checked:** run (second pass: a ledger with $4.90 for today read back as $4.90; the same file cut short read back as an empty ledger with nothing logged; so did a whole file saved with a byte-order mark, which Notepad can add).
 
 ### CR-8 (Medium): four small holes in the spending caps
 
@@ -127,11 +127,11 @@ The owner asked for an in-depth review of every project: bugs, poorly written co
 ### CR-9 (Medium): the tests wait fixed times, against the repo's own rule
 
 - **Status:** open.
-- **Where:** `test/session.test.mjs:44` (`settle`: twenty 5 ms sleeps, called 157 times), `test/hearing-session.test.mjs:47` (the same with twelve), `test/busy.test.mjs` (89 sleeps and waits), and the five copies of the `FAST` timings in `test/busy.test.mjs:32`, `test/watch.test.mjs:27`, `test/watch-stops.test.mjs:16`, `test/watch-declined.test.mjs:16`, `test/game-2026-12-05.test.mjs:36`.
-- **What is wrong:** `docs/DEVELOPING.md:38-41` says a test waits for what it checks, not for a fixed time, and tells the story of a test that failed 37 times in 60 parallel runs until it did. Most of the session tests still wait a fixed 60 to 100 ms and then assert. The worst are the tests that assert something did *not* happen after a sleep: on a slow machine they pass for the wrong reason. (A reviewer listed `test/busy.test.mjs:644-646`, `:770-771`, `:1118-1119`, `:1299-1301`, `:1359-1361` and `test/bot.test.mjs:571-573` as such asserts; those line cites are unverified.)
+- **Where:** `test/aon.test.mjs:159-170` (failed once under load, below), `test/session.test.mjs:44` (`settle`: twenty 5 ms sleeps, called 157 times), `test/hearing-session.test.mjs:47` (the same with twelve), `test/busy.test.mjs` (89 sleeps and waits), and the five copies of the `FAST` timings in `test/busy.test.mjs:32`, `test/watch.test.mjs:27`, `test/watch-stops.test.mjs:16`, `test/watch-declined.test.mjs:16`, `test/game-2026-12-05.test.mjs:36`.
+- **What is wrong:** `docs/DEVELOPING.md:38-41` says a test waits for what it checks, not for a fixed time, and tells the story of a test that failed 37 times in 60 parallel runs until it did. Most of the session tests still wait a fixed 60 to 100 ms and then assert. The worst are the tests that assert something did *not* happen after a sleep: on a slow machine they pass for the wrong reason. Such asserts are at `test/busy.test.mjs:770-771`, `:1118-1119`, `:1299-1301` and `:1359-1361` (read in the second pass; `:644-646` and `test/bot.test.mjs:571-573` are fixed sleeps but not "did not happen" asserts). Measured in the second pass: the full suite run 18 times, six at once on four cores, passed 17 times; once `test/aon.test.mjs:159` failed ("the cache file is written a few seconds after the last lookup"). It sleeps 40 ms twice and then asserts the file is not there yet against a 60 ms save delay, so 20 ms of lag on the machine fails it. No session or busy-table test failed in those runs.
 - **Why it matters:** these are the tests that guard the busy-table logic, the most delicate code in the repo. Flaky tests get rerun until green and then stop being believed.
 - **Suggested fix:** give the session test harness one `until(predicate)` helper that polls for the condition with a generous limit, and a fake clock for the code's own timers, and move the tests to them file by file, starting with the "did not happen" asserts (for those: wait for the event that proves the code had its chance, then assert). Put the harness and `FAST` in `test/helpers.mjs` once.
-- **Checked:** read (the helper definitions and counts); the suite was not run in parallel to measure flakiness, because the packages are not installed here.
+- **Checked:** run (second pass: 18 full runs under load, one failure, as above) and read (the helper definitions and counts). Eighteen runs on one machine is a small sample: it shows one test that can fail, not that the others can't.
 
 ### CR-10 (Medium): most of the suite can't load without the packages, and nothing runs it automatically
 
@@ -139,8 +139,8 @@ The owner asked for an in-depth review of every project: bugs, poorly written co
 - **Where:** `test/helpers.mjs:3` (a top-level `import OpusScript from "opusscript"`), `src/commands.mjs:2` (top-level `discord.js`); no `.github/` folder; `docs/DEVELOPING.md:16` says the tests need "no packages".
 - **What is wrong:** with no `node_modules`, `node --test "test/*.test.mjs"` gives 61 entries, 41 passing and 20 failing, every failure being a module that can't be found. Only the hearing, services, sitefeed and transcript tests load. Fourteen test files fail only because the shared helper imports the Opus encoder at the top, although most of them never make a packet; five fail for `discord.js`, one for the voice library. There is no CI, no lint step, and the pre-push hook only runs when a clone has set `core.hooksPath`.
 - **Why it matters:** a cloud chat that hasn't run `npm install` sees a wall of red that says nothing about the code, and is tempted to skip the tests. And with no automatic run, CR-2 shows what happens: main moves on for weeks without the gate.
-- **Suggested fix:** load the Opus encoder inside the helper functions that need it (a reviewer's scratch copy did this and the aon, answer, floor, speech and capture tests then passed without packages; that run is unverified here). Add a small GitHub Actions workflow: `npm ci`, `npm test`, `node --check` on every file, on each pull request. Correct the "no packages" line.
-- **Checked:** run (the 41 and 20, and the reason for each failure); the lazy-load result is a reviewer's.
+- **Suggested fix:** load the Opus encoder inside the helper functions that need it. Measured in the second pass on a scratch copy with only that change and no packages: the aon, answer, capture, floor and speech tests then pass in full (nine files instead of four), and the wake tests pass but for one that imports `src/commands.mjs`. The audio, session, busy-table, watch and game tests still fail, because they make real Opus packets, and the bot, tables, dm, outbox, setup and voice tests still need the Discord packages. So this helps a first look, but it is no substitute for `npm ci`. Add a small GitHub Actions workflow: `npm ci`, `npm test`, `node --check` on every file, on each pull request. Correct the "no packages" line.
+- **Checked:** run (the 41 and 20, the reason for each failure, and the scratch copy with the lazy load). With the packages installed all 501 tests pass, in about 75 seconds.
 
 ### CR-11 (Medium): lookup rounds pay again for everything already looked up
 
@@ -190,7 +190,7 @@ The owner asked for an in-depth review of every project: bugs, poorly written co
 - **Where:** `src/dm.mjs:74-75` (`readReply`).
 - **What is wrong:** when the model's JSON can't be parsed, the text is used as the reply as it stands. A reply cut off at `max_tokens` is JSON without its end, so the contact is sent `{"reply": "...` as a message.
 - **Suggested fix:** when the text starts with `{` and doesn't parse, pull the `reply` string out of the partial JSON (the answer path already reads `say` out of unfinished JSON), or send a short "that got cut off, ask me again" line; check `stop_reason`.
-- **Checked:** reviewer (run); the lines were read.
+- **Checked:** run (second pass: `readReply` given a reply cut off inside its `reply` string returned the raw cut JSON as the reply, with kind "unknown" and a note for the owner that the reply wasn't in the expected form). So the owner is told, but the contact still gets the raw text.
 
 ### CR-16 (Low): async calls with no error handler
 
@@ -268,13 +268,14 @@ The owner asked for an in-depth review of every project: bugs, poorly written co
 - **Status:** open.
 - **Where and what:**
   - Nothing tests `src/main.mjs` (shutdown on Ctrl+C), `buildServices` beyond one case, `log.write`, or a damaged `spend.json` (CR-7).
-  - About fifty check ids marked `{unit}` in the feature docs appear in no test title, and the `watch*.test.mjs` files are cited by no feature doc (a reviewer's count; unverified).
+  - 46 of the 149 check ids marked `{unit}` in the feature docs are named in no test file (counted in the second pass): an-7, 9, 11 to 14; dg-3; dc-6, 9, 11; fl-1; ms-1, 3 to 15, 17 to 20; se-3, 5 to 10, 17, 22; st-5, 9, 11; tr-2, 9; vo-5, 7; wk-15. Some of these may be tested under a title that doesn't carry the id; the count is of ids, not of behaviour. `test/watch.test.mjs`, `test/watch-stops.test.mjs` and `test/watch-declined.test.mjs` are cited by no feature doc.
+  - Coverage, measured in the second pass with Node's built-in coverage: 97% of the lines in `src/` are run by the tests. The gaps: `src/main.mjs` and `src/check.mjs` are loaded by no test at all (265 lines); `src/setup.mjs` 47% (lines 56-117, the setup conversation itself); `src/tidy.mjs` 79%; `src/log.mjs` 81% (the write to the file, `:27-36`); in `src/bot.mjs` the start and sign-in (`:74-100`) and five short stretches (`:541-542`, `:690-693`, `:717-718`, `:734-739`, `:747`); `src/services.mjs:36-38`. High line coverage here does not contradict CR-9: the lines run, but many of the asserts behind them depend on timing.
   - Tests that depend on the machine: `test/bot.test.mjs:102` (time zone), `test/setup.test.mjs:281` (current folder), and anything crossing `today()` in `src/bot.mjs:30`, which reads the real clock.
   - `test/setup.test.mjs:16-19` checks the list of commands against itself, and its title says seven where there are eight.
   - Wall-clock budgets in `test/wake.test.mjs:95` and `:258` can fail on a loaded machine.
   - `test/busy.test.mjs` (1,495 lines), `test/session.test.mjs` (1,312) and `test/tables.test.mjs` (842) are too long to find anything in; the stand-in voice link is written out twice (`test/bot.test.mjs:15`, `test/tables.test.mjs:192`).
 - **Suggested fix:** pass a clock into the bot as the session already takes one; a small script that lists `{unit}` ids with no matching test title, run by the gate; split the long files by feature when CR-9's helper lands.
-- **Checked:** read for the sizes and the helper; the line cites and counts are a reviewer's unless they appear elsewhere in this file.
+- **Checked:** run for the id count and the coverage (second pass); read for the sizes and the helper; the other line cites are a reviewer's unless they appear elsewhere in this file. Under load (CR-9) the wall-clock budgets in `test/wake.test.mjs` did not fail in 18 runs.
 
 ### CR-24 (Low): repo housekeeping
 
@@ -291,16 +292,20 @@ The owner asked for an in-depth review of every project: bugs, poorly written co
 **Checked**
 - Every file under `src/` at `656a818`. Ten were read in full by the main reviewer (`session`, `bot`, `dm`, `config`, `log`, `outbox`, `sitefeed`, `tables`, `main`, `services`); the rest were read in full by three independent reviewers (one on the session and voice logic, one on the Discord layer, one on tests, docs and tooling) and then at every line this file cites.
 - `README.md`, `docs/DEVELOPING.md`, the thirteen feature docs, the change records and `docs/unverified.md`, against the code.
-- The tests: `node --test "test/*.test.mjs"` without packages gave 41 passing and 20 that could not load (CR-10). The four files that load (hearing, services, sitefeed, transcript) pass.
+- The tests, first pass: `node --test "test/*.test.mjs"` without packages gave 41 passing and 20 that could not load (CR-10). The four files that load (hearing, services, sitefeed, transcript) pass.
+- The tests, second pass, with the packages installed from the lockfile (`npm ci --ignore-scripts`, Node 22): `npm test` gave 501 tests, 501 passing, in about 75 seconds. Run 18 more times under load, 17 runs passed and one test failed once (CR-9). Coverage was measured (CR-23).
+- `npm audit` on the installed packages: 0 known vulnerabilities on 2026-12-11.
+- Run again in the second pass with small scripts against the real modules: CR-4, CR-7 and CR-15 (each now marked *run*).
 - `node --check` on every source and test file (a reviewer's run): all pass.
 - The build tools' doc check and privacy scan on main: both fail today (CR-2). This file itself adds no hit to the privacy scan.
 - The release zip against `src/`, file by file.
 - Things looked at and found sound: the wake patterns' timing on hostile input, the sentence cutter, stream error handling in capture, timers cleared at a session's end, and the size limits on the session's maps (all a reviewer's checks).
 
 **Not checked**
-- The full test suite: `npm install` was not run (installing a project's packages needs the owner's yes), so 20 test files never loaded here.
 - Anything live: the owner's PC, her Discord, the running bot, real calls to Claude, Deepgram or Archives of Nethys. No costs or timings were measured.
-- Known advisories for the pinned packages (no `npm audit` without an install).
+- The packages' install scripts were not run (`--ignore-scripts`). No real voice connection was made: the tests pass stand-ins for Discord and the voice library, so the voice library's own code and its native encryption package were installed but not exercised.
+- `npm run test:aon` (the live lookups) and `Test Angel.cmd` (the paid self-test with the owner's keys): both make real outside calls.
+- CR-8, CR-11, CR-14 and CR-16 to CR-20 are still *read* only: not reproduced by a run.
 - How the Discord and voice libraries behave where the code relies on them; the repo's own `docs/unverified.md` already lists the open ones.
 - The `.cmd` files were read, not run (no Windows here).
 - Whether a finding is already known to the owner or planned: the design and plan live outside this repo, and only CR-2's "gate still owed" was cross-checked against the 0.2.1 change record.
