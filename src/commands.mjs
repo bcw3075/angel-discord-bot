@@ -8,7 +8,7 @@ export function angelCommand() {
     .setName("angel")
     .setDescription("Angel, the table's rules helper")
     .addSubcommand(s => s.setName("join").setDescription("Join your voice channel and start listening (answers go in this channel)")
-      .addStringOption(o => o.setName("table").setDescription("Which game, when it isn't this channel's usual one").setRequired(false).setAutocomplete(true).setMaxLength(60)))
+      .addStringOption(o => o.setName("table").setDescription("Which game; left out where the server has several, she asks").setRequired(false).setAutocomplete(true).setMaxLength(60)))
     .addSubcommand(s => s.setName("leave").setDescription("Stop listening and leave the voice channel"))
     .addSubcommand(s => s.setName("ask").setDescription("Ask a rules question by typing")
       .addStringOption(o => o.setName("question").setDescription("Your question").setRequired(true).setMaxLength(500)))
