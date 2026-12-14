@@ -29,6 +29,7 @@ function world() {
   const members = new Map([
     ["gm", { displayName: "Dana", user: { bot: false }, permissions: { has: () => true } }],
     ["p1", { displayName: "Sam", user: { bot: false }, permissions: { has: () => false } }],
+    ["p2", { displayName: "Lee", user: { bot: false }, permissions: { has: () => false } }],
     ["botty", { displayName: "Music", user: { bot: true }, permissions: { has: () => false } }],
   ]);
   const voiceMembers = new Map([["gm", members.get("gm")], ["p1", members.get("p1")]]);
@@ -38,7 +39,9 @@ function world() {
   return { sent, textChannel, guild, vc, voiceMembers };
 }
 
-function interaction(w, sub, { user = "p1", strings = {}, inVoice = true } = {}) {
+/* starting and ending a session is the GM's or the owner's (ABS-5, 0.2.3): the made-up GM does it unless a test says who */
+const CONTROL_SUBS = new Set(["join", "leave"]);
+function interaction(w, sub, { user = CONTROL_SUBS.has(sub) ? "gm" : "p1", strings = {}, inVoice = true } = {}) {
   const i = {
     replies: [], edits: [], deferred: false,
     isChatInputCommand: () => true, commandName: "angel",
@@ -231,8 +234,9 @@ test("/angel status, stop and leave", async () => {
 test('typed "Angel, ..." is answered; ordinary chat in the session channel joins the transcript', async () => {
   const w = world(), { bot, answers } = makeBot();
   const replies = [];
-  const msg = (content, channelId = "tc1") => ({ author: { id: "p1", bot: false }, guild: w.guild, channelId, content, reply: async r => { const m = { content: r.content, edit: async t => { m.content = t; } }; replies.push(m); return m; } });
-  await bot.onMessage(msg("Angel, can I Step twice?"));
+  const msg = (content, channelId = "tc1", author = "p1") => ({ author: { id: author, bot: false }, guild: w.guild, channelId, content, reply: async r => { const m = { content: r.content, edit: async t => { m.content = t; } }; replies.push(m); return m; } });
+  /* with no session, only the GM or the owner is answered (ABS-5, 0.2.3) */
+  await bot.onMessage(msg("Angel, can I Step twice?", "tc1", "gm"));
   assert.equal(answers[0].question, "can I Step twice?");
   assert.match(replies[0].content, /Answer: can I Step twice\?/);
   await bot.onInteraction(interaction(w, "join"));
@@ -299,7 +303,7 @@ test("a broken speakers.json is never written over by /angel iam", async () => {
 
 test("the daily cap: typed questions outside a session are refused past it, and what they cost is kept for the day", async () => {
   const w = world(), { bot, answers } = makeBot({ maxDailyDollars: 0.015 });
-  const ask = q => { const i = interaction(w, "ask", { strings: { question: q } }); return bot.onInteraction(i).then(() => i); };
+  const ask = q => { const i = interaction(w, "ask", { user: "gm", strings: { question: q } }); return bot.onInteraction(i).then(() => i); };
   await ask("one");
   const second = await ask("two");
   assert.equal(answers.length, 2, "the first two fit (0.01 each, the cap is checked before)");
@@ -523,6 +527,8 @@ test("going deaf: a rejoin tells the table; giving up ends the session with its 
 function ownedJoin(w, { dmFails = false } = {}) {
   const dms = [];
   const i = interaction(w, "join");
+  /* the starter may run the server here, so the GM's rule lets them start it (ABS-5, 0.2.3) */
+  w.guild.members.cache.get("p1").permissions = { has: () => true };
   i.user = { id: "p1", username: "sam", send: async m => { if (dmFails) throw new Error("Cannot send messages to this user"); dms.push(m.content); } };
   return { i, dms };
 }
@@ -629,7 +635,7 @@ test("(dc-14) /angel rejoin from whoever started the session: she leaves and rej
   const v = FakeVoiceLink.made.at(-1);
   rejoiningLink(bot, w, v);
   /* someone else */
-  const other = interaction(w, "rejoin", { user: "gm" });
+  const other = interaction(w, "rejoin", { user: "p2" });
   await bot.onInteraction(other);
   assert.match(other.replies[0].content, /Only whoever started this session/);
   assert.ok(other.replies[0].flags, "only they see it");
@@ -766,4 +772,79 @@ test("dc-16: a damaged optout.json fails closed: no session starts, and the file
   assert.match(i.replies[0].content, /optout\.json\) is damaged/);
   await bot.onInteraction(interaction(w, "optout"));
   assert.equal(fs.readFileSync(path.join(dir, "optout.json"), "utf8"), '["p1",', "left for the owner");
+});
+
+test("(dc-20) only the GM or the bot's owner starts or ends a session, or asks with none running; during one anyone asks and anyone can stop her (ABS-5, Rhea 2026-12-14)", async () => {
+  const w = world(), { bot, answers } = makeBot();
+  const { CONTROL_ONLY } = await import("../src/bot.mjs");
+  /* a player: no join, no question outside a session */
+  const join = interaction(w, "join", { user: "p1" });
+  await bot.onInteraction(join);
+  assert.equal(join.replies[0].content, CONTROL_ONLY.join);
+  assert.ok(join.replies[0].flags, "only they see it");
+  assert.equal(bot.sessions.has("g1"), false);
+  const ask = interaction(w, "ask", { user: "p1", strings: { question: "one" } });
+  await bot.onInteraction(ask);
+  assert.equal(ask.edits.at(-1), CONTROL_ONLY.ask);
+  const replies = [];
+  await bot.onMessage({ author: { id: "p1", bot: false }, guild: w.guild, channelId: "tc1", content: "Angel, can I Step twice?", reply: async r => { replies.push(r.content); return {}; } });
+  assert.deepEqual(replies, [CONTROL_ONLY.ask]);
+  assert.equal(answers.length, 0, "nothing paid for");
+  /* the bot's owner who isn't the GM here: the world's server owner is "gm", so the bot is owned by p2 for this */
+  bot.ownerCache = { id: "p2", user: null };
+  const own = interaction(w, "join", { user: "p2" });
+  await bot.onInteraction(own);
+  assert.ok(bot.sessions.has("g1"), "the owner starts it");
+  /* in the session a player asks, and can stop her, but can't end it */
+  const q = interaction(w, "ask", { user: "p1", strings: { question: "two" } });
+  await bot.onInteraction(q);
+  assert.equal(answers.at(-1)?.question, "two");
+  const stop = interaction(w, "stop", { user: "p1" });
+  await bot.onInteraction(stop);
+  assert.equal(stop.replies[0].content, "Okay, hush.");
+  const leave = interaction(w, "leave", { user: "p1" });
+  await bot.onInteraction(leave);
+  assert.equal(leave.replies[0].content, CONTROL_ONLY.leave);
+  assert.ok(bot.sessions.has("g1"), "still running");
+  /* the GM (speakers.json would say so; here the one who may manage the server) ends it */
+  const gmLeave = interaction(w, "leave", { user: "gm" });
+  await bot.onInteraction(gmLeave);
+  assert.equal(bot.sessions.has("g1"), false);
+  clearInterval(bot.bookTimer);
+});
+
+test("(dc-21) a public bot is told to the owner at login; a private one says nothing (ABS-3, Rhea 2026-12-14)", async () => {
+  for (const botPublic of [true, false]) {
+    const { bot } = makeBot();
+    const dms = [];
+    bot.client.application.fetch = async () => ({ botPublic, owner: { id: "gm", send: async m => { dms.push(m.content); return {}; } } });
+    bot.client.users = { fetch: async () => null };
+    const warned = [];
+    bot.log = { ...bot.log, info() {}, warn: m => warned.push(m), error() {} };
+    await bot.onReady({ user: { tag: "Angel#0001" }, guilds: { cache: new Map() } });
+    for (let n = 0; n < 50 && botPublic && !dms.length; n++) await sleep(2);
+    if (botPublic) {
+      assert.match(dms[0] ?? "", /Public Bot/);
+      assert.ok(warned.some(m => /Public Bot/.test(m)));
+    } else {
+      await sleep(10);
+      assert.equal(dms.length, 0);
+      assert.ok(!warned.some(m => /Public Bot/.test(m)));
+    }
+    bot.outbox?.stop?.();
+  }
+});
+
+test("(dc-20) when speakers.json names a GM, a server admin not in it can't start a session; the named GM can (review of 0.2.3)", async () => {
+  const w = world(), { bot } = makeBot();
+  const { CONTROL_ONLY } = await import("../src/bot.mjs");
+  fs.writeFileSync(bot.speakersFile, JSON.stringify({ p1: { name: "Sam", role: "GM" } }));
+  bot.ownerCache = { id: "nobody", user: null };
+  const admin = interaction(w, "join", { user: "gm" });
+  await bot.onInteraction(admin);
+  assert.equal(admin.replies[0]?.content, CONTROL_ONLY.join, "Manage Server alone isn't the GM when one is named");
+  const named = interaction(w, "join", { user: "p1" });
+  await bot.onInteraction(named);
+  assert.ok(bot.sessions.has("g1"));
+  clearInterval(bot.bookTimer);
 });

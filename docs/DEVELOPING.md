@@ -98,7 +98,7 @@ nothing from her: defaults fill the gap.
 |---|---|---|---|
 | answering | `docs/features/answering.md` | src/answer.mjs, src/claude.mjs, src/aon.mjs | 16 |
 | deepgram | `docs/features/deepgram.md` | Choose Voice.cmd, src/stt.mjs, src/tts.mjs, src/speech.mjs | 5 |
-| discord | `docs/features/discord.md` | src/bot.mjs, src/commands.mjs | 17 |
+| discord | `docs/features/discord.md` | src/bot.mjs, src/commands.mjs | 20 |
 | floor | `docs/features/floor.md` | src/floor.mjs | 2 |
 | hearing | `docs/features/hearing.md` | src/hearing.mjs | 23 |
 | livenames | `docs/features/livenames.md` | src/sitefeed.mjs | 19 |
