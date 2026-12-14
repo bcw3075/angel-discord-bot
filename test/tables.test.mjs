@@ -228,6 +228,21 @@ function interaction(w, sub, channel, { user = CONTROL_SUBS.has(sub) ? "gm" : "p
   return i;
 }
 
+/* a table picked from the list a plain /angel join offered (2026-12-14) */
+function picked(w, channel, value, { user = "gm" } = {}) {
+  const i = {
+    followUps: [], updates: [],
+    isStringSelectMenu: () => true, isChatInputCommand: () => false, customId: "angel-join-table", values: [value],
+    guildId: w.guild.id, guild: w.guild, channel, channelId: channel.id,
+    user: { id: user }, member: { voice: { channel: w.vc } },
+    update: async r => { i.updates.push(r); },
+    followUp: async r => { const m = { ...(typeof r === "string" ? { content: r } : r), edits: [] }; i.followUps.push(m); return m; },
+    /* a follow-up is changed through the interaction, with the message named (review 21) */
+    editReply: async b => { if (!b.message) throw new Error("editReply without a message edits the list"); b.message.edits.push(b.content); },
+  };
+  return i;
+}
+
 function makeBot(tablesDir, { owner = "gm", dmFails = false, fetchImpl = undefined, readFile = undefined } = {}) {
   const dataDir = tmp(), answers = [], sttTerms = [];
   const services = {
@@ -803,7 +818,7 @@ test("(tb-33) review 17: a usual table naming the shared voice channel doesn't r
   makeTable(r2, "main", { server: "111", game: "pf2e", answers: true });
   makeTable(r2, "guest", { server: "111", channels: ["vc1"], game: "pf2e", answers: true, byName: true });
   const { bot: b2 } = makeBot(r2);
-  await b2.onInteraction(interaction(w, "join", w.general));
+  await b2.onInteraction(picked(w, w.general, "main"));
   assert.equal(b2.sessions.get("111")?.table.name, "main", "the usual join isn't refused by a byName table's channel");
   await b2.end("111", "test");
   const r3 = tmp();
@@ -841,4 +856,87 @@ test("(tb-34) `quietTest` is read as true only when it is true; anything else is
   assert.equal(readTable(path.join(root, "bad"), problems).quietTest, false);
   assert.equal(problems.length, 1);
   assert.match(problems[0], /"quietTest" should be true or false/);
+});
+
+test("(tb-35) a plain /angel join on a server with a by-name table offers a list of its tables, the channel's usual one first; picking one joins it with the public notice; elsewhere a plain join joins at once", async () => {
+  const root = withGuest(), w = world(), { bot } = makeBot(root);
+  const i = interaction(w, "join", w.general);
+  await bot.onInteraction(i);
+  assert.equal(bot.sessions.has("111"), false, "not joined yet");
+  const offer = i.replies[0];
+  assert.match(offer.content, /Which game is this\?/);
+  assert.ok(offer.flags, "only the one who asked sees the list");
+  const menu = offer.components[0].toJSON().components[0];
+  assert.equal(menu.custom_id, "angel-join-table");
+  assert.deepEqual(menu.options.map(o => o.value), ["main", "quiet", "guest"], "the channel's usual table first, then the rest");
+  assert.equal(menu.options[0].description, "this channel's usual table");
+  assert.ok(menu.options.every(o => o.value === "main" || !o.description));
+  const inListen = interaction(w, "join", w.listen);
+  await bot.onInteraction(inListen);
+  assert.deepEqual(inListen.replies[0].components[0].toJSON().components[0].options.map(o => o.value), ["quiet", "main", "guest"], "there, its own table first");
+  /* someone who may not start a session can't start one from the list either */
+  const p = picked(w, w.general, "guest", { user: "p9" });
+  await bot.onInteraction(p);
+  assert.equal(bot.sessions.has("111"), false);
+  assert.match(JSON.stringify(p.followUps), /GM|owner/);
+  /* the GM picks the by-name table: joined as it, the list replaced, the "I'm in" notice public */
+  const g = picked(w, w.general, "guest");
+  await bot.onInteraction(g);
+  assert.equal(bot.sessions.get("111")?.table.name, "guest");
+  assert.equal(bot.sessions.get("111")?.byName, true);
+  assert.deepEqual(g.updates[0], { content: "Picked **guest**.", components: [] });
+  const notice = g.followUps.find(m => /I'm in \*\*Game Night\*\*/.test(m.content));
+  assert.ok(notice, "the public notice");
+  assert.ok(!notice.flags, "seen by the table");
+  /* a second plain join while she's in: told so, no list */
+  const again = interaction(w, "join", w.general);
+  await bot.onInteraction(again);
+  assert.match(JSON.stringify(again.replies), /already listening/);
+  await bot.end("111", "test");
+  /* a name no longer this server's (a list left open while table.json changed): said, nothing joined */
+  const gone = picked(w, w.general, "elsewhere");
+  await bot.onInteraction(gone);
+  assert.equal(bot.sessions.has("111"), false);
+  assert.match(gone.updates[0].content, /no table called "elsewhere"/);
+  assert.deepEqual(gone.updates[0].components, []);
+  /* typed with table: still joins at once */
+  await bot.onInteraction(interaction(w, "join", w.general, { strings: { table: "main" } }));
+  assert.equal(bot.sessions.get("111")?.table.name, "main");
+  await bot.end("111", "test");
+  /* a server whose tables are all channel tables: a plain join joins at once, as before */
+  const { bot: b2 } = makeBot(twoTables());
+  const j = interaction(w, "join", w.general);
+  await b2.onInteraction(j);
+  assert.ok(!j.replies.some(r => r?.components), "no list");
+  assert.ok(b2.sessions.has("111"), "joined at once");
+  await b2.end("111", "test");
+});
+
+test("(tb-37) review 21: a channel table picked from the list keeps to its own channels; a failed update is logged, not thrown; a follow-up changed later goes through the interaction", async () => {
+  const root = tmp();
+  makeTable(root, "main", { server: "111", channels: ["general"], game: "pf2e", answers: true });
+  makeTable(root, "other", { server: "111", channels: ["listen-test", "vc1"], game: "pf2e", answers: true });
+  makeTable(root, "guest", { server: "111", game: "pf2e", answers: true, byName: true });
+  const w = world(), { bot } = makeBot(root);
+  const p = picked(w, w.general, "main");
+  await bot.onInteraction(p);
+  assert.equal(bot.sessions.has("111"), false, "main isn't joined in other's voice channel");
+  assert.match(JSON.stringify(p.followUps), /belongs to another table \(other\)/);
+  const g = picked(w, w.general, "guest");
+  await bot.onInteraction(g);
+  assert.equal(bot.sessions.get("111")?.table.name, "guest", "a by-name table still may");
+  await bot.end("111", "test");
+  const bad = picked(w, w.general, "guest");
+  bad.update = async () => { throw new Error("Unknown interaction"); };
+  await bot.onInteraction(bad);
+  assert.equal(bot.sessions.has("111"), false);
+  /* afterPick: a reply then an edit changes that same follow-up, through the interaction */
+  const { afterPick } = await import("../src/bot.mjs");
+  const x = picked(w, w.general, "guest");
+  const a = afterPick(x);
+  await a.reply({ content: "one" });
+  await a.editReply("two");
+  assert.equal(x.followUps.length, 1);
+  assert.deepEqual(x.followUps[0].edits, ["two"]);
+  assert.equal(a.guildId, "111", "the rest of the interaction shows through");
 });

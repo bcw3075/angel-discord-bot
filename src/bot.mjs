@@ -3,7 +3,7 @@
    passed in; so is the voice class, so tests can stand in for Discord. */
 import fs from "node:fs";
 import path from "node:path";
-import { Client, GatewayIntentBits, Events, MessageFlags, PermissionFlagsBits, Partials } from "discord.js";
+import { Client, GatewayIntentBits, Events, MessageFlags, PermissionFlagsBits, Partials, ActionRowBuilder, StringSelectMenuBuilder } from "discord.js";
 import { angelCommand, typedQuestion } from "./commands.mjs";
 import { VoiceLink } from "./voice.mjs";
 import { Session, summaryText, LISTEN_ONLY_REPLY } from "./session.mjs";
@@ -18,6 +18,38 @@ import { Outbox, placesOf } from "./outbox.mjs";
 import { DirectReplies, readPins, pinContact } from "./dm.mjs";
 
 const EPHEMERAL = { flags: MessageFlags.Ephemeral };
+/* the list a plain /angel join offers where a server has more than one table (the owner, 2026-12-14) */
+export const PICK_TABLE_ID = "angel-join-table";
+
+/* The list itself: this server's tables, the channel's usual one first and marked. Built from plain objects through
+   discord.js's builders, so a stand-in test can read it back with toJSON(). */
+export function tablePicker(choices, usual) {
+  const first = usual ? [...choices.filter(c => c.value === usual), ...choices.filter(c => c.value !== usual)] : choices;
+  const menu = new StringSelectMenuBuilder().setCustomId(PICK_TABLE_ID).setPlaceholder("Pick this game's table")
+    .addOptions(first.map(c => ({ label: c.name.slice(0, 100), value: c.value, ...(c.value === usual ? { description: "this channel's usual table" } : {}) })));
+  return {
+    content: "Which game is this? Pick its table and I'll join your voice channel for it.",
+    components: [new ActionRowBuilder().addComponents(menu)],
+    ...EPHEMERAL,
+  };
+}
+
+/* The pick's interaction, shaped for join(): the list's message becomes "Picked ..." and join's own replies go out
+   as follow-ups, so the table still sees the public "I'm in ..." notice. A follow-up is changed through the
+   interaction (editReply with its message), never the channel, which may be one she can't read (review 21). */
+export function afterPick(i) {
+  let sent = null;
+  return Object.assign(Object.create(i), {
+    reply: async r => (sent = await i.followUp(r)),
+    deferReply: async () => {},
+    editReply: async r => {
+      const body = typeof r === "string" ? { content: r } : r;
+      if (sent) return i.editReply({ ...body, message: sent });
+      sent = await i.followUp(body);
+      return sent;
+    },
+  });
+}
 /* what someone who is neither the GM nor her owner is told (security note ABS-5) */
 export const CONTROL_ONLY = {
   join: "Only the GM or my owner can start a session at this table.",
@@ -404,6 +436,18 @@ export class AngelBot {
       const choices = tables.list.some(t => onServer(t, g)) ? tableChoices(tables, g, i.options?.getFocused?.() ?? "") : [];
       return i.respond(choices).catch(e => this.log.warn(`couldn't offer the tables: ${e.message}`));
     }
+    /* a table picked from the list a plain /angel join offered: joined as if typed with table: */
+    if (i.isStringSelectMenu?.() && i.customId === PICK_TABLE_ID) {
+      const g = i.guild ?? { id: i.guildId };
+      if (!this.serves(i.guild ?? i.guildId)) return i.reply({ content: "No table is set up for this server, so I don't work here.", ...EPHEMERAL });
+      const name = String(i.values?.[0] ?? "");
+      const pick = pickTable(this.tables(), g, i.channel ?? { id: i.channelId }, { name });
+      /* "Picked", not "Joining": the checks (who may, already in, the cap) come after (review 21) */
+      try { await i.update({ content: pick.table ? `Picked **${pick.table.name}**.` : noTableText(pick), components: [] }); }
+      catch (e) { return this.log.warn(`couldn't take the table picked for /angel join: ${e.message}`); }
+      if (!pick.table) return;
+      return this.join(afterPick(i), pick);
+    }
     if (!i.isChatInputCommand?.() || i.commandName !== "angel") return;
     if (!this.serves(i.guild ?? i.guildId)) return i.reply({ content: "No table is set up for this server, so I don't work here.", ...EPHEMERAL });
     const sub = i.options.getSubcommand();
@@ -417,7 +461,18 @@ export class AngelBot {
     const pick = wanted ? pickTable(this.tables(), i.guild ?? { id: i.guildId }, typedIn, { name: wanted })
       : this.liveByName(live, i.channelId) ? { table: live.table } : this.tableFor(i.guild ?? { id: i.guildId }, typedIn);
     const table = this.sameTable(live, pick.table) ? live.table : pick.table;
-    if (sub === "join") return this.join(i, pick);
+    if (sub === "join") {
+      /* a plain join on a server with a table picked by name asks which (the owner, 2026-12-14: "doing a join should
+         then ask you to pick", after a game ran as the channel's usual table when the by-name one was meant): a list
+         of this server's tables, the usual one first. Only there: elsewhere each channel's table is unambiguous */
+      if (!wanted && !live && !this.joining.has(i.guildId)) {
+        const g = i.guild ?? { id: i.guildId };
+        const tables = this.tables();
+        const choices = tableChoices(tables, g, "");
+        if (choices.length > 1 && tables.list.some(t => t.byName && onServer(t, g))) return i.reply(tablePicker(choices, pick.table?.name));
+      }
+      return this.join(i, pick);
+    }
     /* leave, stop and status are about the server's one session: from another table's channel they don't touch it
        (review 3 of 0.2.0) */
     /* only while the session's table still exists: a table renamed, or tables/ made during a session, never locks
@@ -512,8 +567,9 @@ export class AngelBot {
     if (!channel) return i.reply({ content: "Join a voice channel first, then use `/angel join`.", ...EPHEMERAL });
     /* a voice channel another table names is that table's game: not joined as this one (review 1 of 0.2.0) */
     const naming = namedBy(this.tables(), channel.guild ?? i.guild, channel);
-    /* a table picked by name is the caller's own choice, made for a game played in another table's channels (review 17) */
-    if (!pick.byName && naming.length && !naming.some(t => t.name === table.name)) return i.reply({ content: `That voice channel belongs to another table (${naming.map(t => t.name).join(", ")}). Type \`/angel join\` in that table's text channel.`, ...EPHEMERAL });
+    /* a table picked by name is the caller's own choice, made for a game played in another table's channels (review 17);
+       only a by-name table: a channel table picked from the list or typed still keeps to its own channels (review 21) */
+    if (!(pick.byName && table.byName) && naming.length && !naming.some(t => t.name === table.name)) return i.reply({ content: `That voice channel belongs to another table (${naming.map(t => t.name).join(", ")}). Type \`/angel join\` in that table's text channel.`, ...EPHEMERAL });
     if (this.sessions.has(i.guildId)) return i.reply({ content: `I'm already listening in <#${this.sessions.get(i.guildId).voiceChannelId}>.`, ...EPHEMERAL });
     /* marked before the first await, so a second /angel join in the same moment can't make a second session */
     if (this.joining.has(i.guildId)) return i.reply({ content: "I'm already on my way in.", ...EPHEMERAL });
