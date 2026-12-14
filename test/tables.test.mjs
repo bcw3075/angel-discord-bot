@@ -212,7 +212,9 @@ function world(guild = guildA) {
   return { sent, guild: g, vc, general: mk("c1", "general"), listen: mk("c2", "listen-test") };
 }
 
-function interaction(w, sub, channel, { user = "p1", strings = {} } = {}) {
+/* starting and ending a session is the GM's or the owner's (ABS-5, 0.2.3): the made-up GM does it unless a test says who */
+const CONTROL_SUBS = new Set(["join", "leave"]);
+function interaction(w, sub, channel, { user = CONTROL_SUBS.has(sub) ? "gm" : "p1", strings = {} } = {}) {
   const i = {
     replies: [], edits: [],
     isChatInputCommand: () => true, commandName: "angel",

@@ -18,6 +18,12 @@ import { Outbox, placesOf } from "./outbox.mjs";
 import { DirectReplies, readPins, pinContact } from "./dm.mjs";
 
 const EPHEMERAL = { flags: MessageFlags.Ephemeral };
+/* what someone who is neither the GM nor her owner is told (security note ABS-5) */
+export const CONTROL_ONLY = {
+  join: "Only the GM or my owner can start a session at this table.",
+  leave: "Only the GM or my owner can end the session. Everyone can still ask me things, and say \"Angel, stop\" to cut me off.",
+  ask: "With no game session running, only the GM or my owner can ask me. Ask me during the game!",
+};
 const NO_PINGS = { allowedMentions: { parse: [], repliedUser: false } };
 
 /* Discord refuses a privileged intent that isn't switched on in the Developer Portal with close code 4014, and
@@ -127,12 +133,22 @@ export class AngelBot {
   }
 
   async onReady(client) {
+    /* the ready event can come before login() has set this.client: the owner lookup and the public-bot note below need it
+       (review of 0.2.3) */
+    this.readyClient = client;
     const guilds = [...client.guilds.cache.values()];
     this.log.info(`Logged in as ${client.user.tag} in ${guilds.length} server${guilds.length === 1 ? "" : "s"}: ${guilds.map(g => g.name).join(", ") || "none yet"}`);
     /* a server named by name becomes its id now, when exactly one server she is in has that name */
     pinServers(this.tables(), guilds, this.log);
     /* who owns the bot, asked now so the first /angel join or status doesn't wait for it (review 13) */
-    this.botOwner().catch(() => {});
+    /* and whether anyone with her invite link can add her (security note ABS-3; Rhea, 2026-12-14: "she can only work
+       on a server she is invited to"): a public bot can be invited by anyone, so the owner is told */
+    this.botOwner().then(() => {
+      if (this.appPublic !== true) return;
+      const text = "My Discord application is set to Public Bot, so anyone with my invite link can add me to their server. Turn off \"Public Bot\" on the Bot page of the Discord Developer Portal so only you can invite me.";
+      this.log.warn(text);
+      return this.sendOut({ to: "owner", text: `⚠️ ${text}` }).catch(e => this.log.warn(`couldn't tell the owner the bot is public: ${e.message}`));
+    }).catch(() => {});
     const tables = this.tables();
     if (!tables.legacy) {
       for (const t of tables.list) {
@@ -195,6 +211,7 @@ export class AngelBot {
       const o = app?.owner;
       const team = !!o && typeof o.send !== "function" && ("owner" in o || "ownerId" in o || "members" in o);
       const id = team ? o.ownerId ?? o.owner?.user?.id : o?.id;
+      if (typeof app?.botPublic === "boolean") this.appPublic = app.botPublic;
       if (id) this.ownerCache = { id: String(id), user: team ? o.owner?.user ?? null : o };
     } catch (e) { this.log.warn(`couldn't find the bot's owner: ${e.message}`); }
     return this.ownerCache ?? null;
@@ -205,6 +222,21 @@ export class AngelBot {
   async isBotOwner(userId) {
     const id = await this.botOwnerId();
     return !!id && !!userId && String(userId) === id;
+  }
+
+  /* Who may start or end a session, and ask with no session running (Rhea, 2026-12-14, security note ABS-5: "Me and
+     the GM"): the bot's owner, or the table's GM as speakerOf tells it (speakers.json's GM; without a role there,
+     whoever may manage the server). During a session anyone at the table still asks (d-3) and anyone can say stop.
+     An owner lookup over 1 s counts as not the owner, so a slash command still answers in time. */
+  async mayControl(guild, userId, table = null) {
+    /* when speakers.json names a GM, only they are the GM here: a server admin not in it is not (review of 0.2.3) */
+    const known = this.speakers(table);
+    const named = Object.values(known).some(s => s?.role === "GM");
+    if (named ? known[userId]?.role === "GM" : guild && this.speakerOf(guild, userId, table).role === "GM") return true;
+    let timer;
+    /* 1 s: with a thread's channel looked up first (up to 1.5 s) the reply still comes inside Discord's 3 s (review) */
+    const slow = new Promise(r => { timer = setTimeout(() => r(false), 1000); });
+    try { return await Promise.race([this.isBotOwner(userId), slow]); } finally { clearTimeout(timer); }
   }
 
   /* Whether money is shown to the table there: a table's "costs" setting ("channel" or "owner") wins; without one,
@@ -395,6 +427,7 @@ export class AngelBot {
     }
     if (sub === "leave") {
       if (!live) return i.reply({ content: "I'm not in a voice channel right now.", ...EPHEMERAL });
+      if (!(await this.mayControl(i.guild, i.user?.id, live.table))) return i.reply({ content: CONTROL_ONLY.leave, ...EPHEMERAL });
       await i.reply("Okay, I'm off. Good game!");
       return this.end(i.guildId, "left by /angel leave");
     }
@@ -413,6 +446,7 @@ export class AngelBot {
       const edit = text => i.editReply({ content: text, ...NO_PINGS });
       const reply = { send: async text => { await edit(text); return { edit }; } };
       if (this.sameTable(live, table)) return live.session.textQuestion({ userId: i.user.id, asker: who.name, role: who.role, text: question, reply });
+      if (!(await this.mayControl(i.guild, i.user?.id, table))) return edit(CONTROL_ONLY.ask);
       return this.answerAlone({ question, asker: who.name, reply, guild: i.guild, table });
     }
     if (sub === "stop") {
@@ -450,7 +484,7 @@ export class AngelBot {
        of transcript; never counted against the rejoins her hearing may use */
     if (sub === "rejoin") {
       if (!live) return i.reply({ content: "I'm not in a voice channel right now.", ...EPHEMERAL });
-      if (live.ownerId && i.user?.id !== live.ownerId) return i.reply({ content: "Only whoever started this session (with `/angel join`) can make me rejoin.", ...EPHEMERAL });
+      if (live.ownerId && i.user?.id !== live.ownerId && !(await this.mayControl(i.guild, i.user?.id, live.table))) return i.reply({ content: "Only whoever started this session, the GM or my owner can make me rejoin.", ...EPHEMERAL });
       const r = live.session.rejoinOnPurpose();
       const text = r === "rejoining" ? "Okay, I'm leaving and rejoining the voice channel now. I'll say in the session's thread when I'm back."
         : r === "busy" ? "I'm already rejoining the voice channel."
@@ -472,6 +506,7 @@ export class AngelBot {
     /* no table set up where it was typed, or the table named isn't one of this server's: she doesn't join (only this
        server's tables can be picked by name, so another server's rulings can't be loaded here) */
     if (!table) return i.reply({ content: noTableText(pick), ...EPHEMERAL });
+    if (!(await this.mayControl(i.guild, i.user?.id, table))) return i.reply({ content: CONTROL_ONLY.join, ...EPHEMERAL });
     if (this.optoutDamaged) return i.reply({ content: "I can't start a session: my list of who opted out of transcription (optout.json) is damaged, and I won't transcribe anyone until it's fixed. My owner has been told.", ...EPHEMERAL });
     const channel = i.member?.voice?.channel;
     if (!channel) return i.reply({ content: "Join a voice channel first, then use `/angel join`.", ...EPHEMERAL });
@@ -725,6 +760,7 @@ export class AngelBot {
     /* a 🧵 on the question in the channel says where the answer went, without adding text there */
     if (toThread) m.react?.("🧵")?.catch?.(() => {});
     if (mine) return mine.session.textQuestion({ userId: m.author.id, asker: who.name, role: who.role, text: q.question, reply });
+    if (!(await this.mayControl(m.guild, m.author.id, table))) { await reply.send(CONTROL_ONLY.ask).catch(() => {}); return; }
     return this.answerAlone({ question: q.question, asker: who.name, reply, guild: m.guild, table });
   }
 
