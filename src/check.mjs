@@ -21,6 +21,7 @@ import { loadTables, moveOldFiles, answeringTable, describeTable } from "./table
 import { isIntentRefusal } from "./bot.mjs";
 import { runSelfTest, saveReport } from "./selftest.mjs";
 import { setSecrets, guardConsole } from "./log.mjs";
+import { listModels, newerModels } from "./newer.mjs";
 
 const SAMPLE = "Hi, I'm Angel. Grab your dice: the rules say you're off-guard, so that's a minus two to your armor class.";
 
@@ -34,6 +35,17 @@ const bad = (what, why) => {
   failures++;
 };
 let failures = 0;
+
+/* `node src/check.mjs --models [ids]`: is a newer Claude model out than the ones in use (or than the ids named, to try
+   the look with an older one)? Free; tells nobody and changes nothing. */
+async function models(cfg, ids) {
+  try {
+    const { newer, unknown } = newerModels(await listModels({ key: cfg.anthropicApiKey }), ids.length ? ids : [cfg.answerModel, cfg.gateModel]);
+    for (const n of newer) note(n.usingName, `${n.name} (${n.id}) is newer, released ${n.released}`);
+    for (const id of unknown) note(id, "the list doesn't place it, so I can't tell");
+    if (!newer.length && !unknown.length) ok("Models", "nothing newer is out");
+  } catch (e) { bad("Models", e.message); }
+}
 
 async function check(cfg) {
   const dir = ensureDataDir(path.join(DATA_DIR, "check"));
@@ -208,5 +220,5 @@ setSecrets(cfg);
 guardConsole();
 const askAt = process.argv.indexOf("--ask"), setAt = process.argv.indexOf("--set"), setEnv = process.argv.includes("--set-env");
 const setting = askAt < 0 && (setEnv || setAt >= 0);
-const job = setting ? Promise.resolve(setVoice(cfg, setEnv ? process.env.V : process.argv[setAt + 1])) : askAt >= 0 ? ask(cfg, process.argv.slice(askAt + 1).join(" ").trim()) : process.argv.includes("--voices") ? voices(cfg) : process.argv.includes("--selftest") ? selfTest(cfg) : check(cfg);
+const job = setting ? Promise.resolve(setVoice(cfg, setEnv ? process.env.V : process.argv[setAt + 1])) : askAt >= 0 ? ask(cfg, process.argv.slice(askAt + 1).join(" ").trim()) : process.argv.includes("--voices") ? voices(cfg) : process.argv.includes("--models") ? models(cfg, process.argv.slice(process.argv.indexOf("--models") + 1)) : process.argv.includes("--selftest") ? selfTest(cfg) : check(cfg);
 job.catch(e => { console.log(`Failed: ${e.message}`); failures++; }).then(() => process.exit(failures ? 1 : process.exitCode ?? 0));

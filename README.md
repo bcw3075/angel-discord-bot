@@ -118,6 +118,8 @@ be read. The most useful:
   session runs). Handy if another bot, such as Archivist, already keeps your session record.
 - `outbox`: `false` stops her sending the messages put in data\outbox (see Where things are kept).
 - `directReplies`: `false` stops her answering direct messages from the contacts in data\contacts.json.
+- `newerModels`: `false` stops her telling the owner by direct message, once, when a newer Claude model is out than the
+  ones she uses. She never switches by herself.
 - `hearingCheckMs`: how often she checks she can still hear the table (default 15000); `sharedHoldMs`: how long "This
   is <name>" on a shared account names that voice (default 20000).
 

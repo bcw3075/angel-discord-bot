@@ -835,6 +835,34 @@ test("(dc-21) a public bot is told to the owner at login; a private one says not
   }
 });
 
+test("(nm-9) at login she starts looking for newer models and tells her owner by direct message; off when newerModels is false", async () => {
+  for (const on of [true, false]) {
+    const { bot } = makeBot();
+    const dms = [];
+    bot.cfg = { ...bot.cfg, newerModels: on, anthropicApiKey: "k", answerModel: "claude-sonnet-5-6", gateModel: "claude-haiku-5-5" };
+    const m = (id, line, created_at) => ({ id, display_name: id, line, created_at, lifecycle: "active" });
+    bot.fetchImpl = async () => ({ ok: true, status: 200, json: async () => ({ data: [m("claude-sonnet-9", "sonnet", "2028-01-01T00:00:00Z"), m("claude-sonnet-5-6", "sonnet", "2026-12-20T00:00:00Z"), m("claude-haiku-5-5", "haiku", "2026-10-01T00:00:00Z")] }) });
+    bot.client.application.fetch = async () => ({ botPublic: false, owner: { id: "gm", send: async x => { dms.push(x.content); return {}; } } });
+    await bot.onReady({ user: { tag: "Angel#0001" }, guilds: { cache: new Map() } });
+    assert.equal(!!bot.modelWatch?.timer, on);
+    if (on) {
+      bot.sessions.set("g1", {});
+      await bot.modelWatch.tick();
+      assert.equal(dms.length, 0, "not during a session");
+      bot.sessions.clear();
+      const joining = bot.joining;
+      bot.joining = new Map([["g1", {}]]);
+      await bot.modelWatch.tick();
+      assert.equal(dms.length, 0, "nor while joining");
+      bot.joining = joining;
+      await bot.modelWatch.tick();
+      assert.match(dms[0] ?? "", /claude-sonnet-9 is out/);
+      assert.equal(bot.cfg.answerModel, "claude-sonnet-5-6", "nothing switched");
+    }
+    bot.outbox?.stop?.(); bot.modelWatch?.stop(); clearInterval(bot.bookTimer);
+  }
+});
+
 test("(dc-20) when speakers.json names a GM, a server admin not in it can't start a session; the named GM can (review of 0.2.3)", async () => {
   const w = world(), { bot } = makeBot();
   const { CONTROL_ONLY } = await import("../src/bot.mjs");

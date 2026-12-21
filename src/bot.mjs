@@ -15,6 +15,7 @@ import { readSpeakers, writeSpeakers, readText, DATA_DIR, LOCAL_FILES } from "./
 import { loadTables, pickTable, tableChoices, namedBy, onServer, pinServers, describeTable, TABLES_DIR } from "./tables.mjs";
 import { inviteUrl } from "./setup.mjs";
 import { Outbox, placesOf } from "./outbox.mjs";
+import { ModelWatch } from "./newer.mjs";
 import { DirectReplies, readPins, pinContact } from "./dm.mjs";
 
 const EPHEMERAL = { flags: MessageFlags.Ephemeral };
@@ -196,7 +197,20 @@ export class AngelBot {
     if (!tables.legacy && !mine.length) this.log.warn("none of the tables in tables/ is on a server I'm in, so /angel is registered nowhere");
     for (const g of mine) await this.register(g);
     this.startOutbox(client, guilds);
+    this.startModelWatch();
     for (const text of this.fileProblems.splice(0)) this.sendOut({ to: "owner", text: `⚠️ ${text}` }).catch(e => this.log.warn(`couldn't tell the owner about a damaged file: ${e.message}`));
+  }
+
+  /* a newer Claude model than the ones she uses is told to the owner, never switched to (src/newer.mjs); not while a
+     session runs */
+  startModelWatch() {
+    if (this.cfg.newerModels === false || this.modelWatch) return;
+    this.modelWatch = new ModelWatch({
+      key: this.cfg.anthropicApiKey, uses: () => [this.cfg.answerModel, this.cfg.gateModel], who: "I'm",
+      tell: text => this.sendOut({ to: "owner", text }), file: path.join(this.dataDir, "models-told.json"),
+      log: text => this.log.info(text), fetchImpl: this.fetchImpl, busy: () => this.sessions.size > 0 || this.joining.size > 0,
+    });
+    this.modelWatch.start();
   }
 
   /* approved messages from a Claude chat (src/outbox.mjs); data/places.json tells that chat where she can post */
@@ -875,6 +889,7 @@ export class AngelBot {
     const deadline = Date.now() + 2500;
     clearInterval(this.bookTimer);
     this.outbox?.stop();
+    this.modelWatch?.stop();
     await this.endAll("Angel is shutting down");
     /* the site told the sessions ended, within the 4 s Windows gives (it clears them itself after 30 minutes anyway) */
     if (this.feedEnds.size) await Promise.race([Promise.allSettled([...this.feedEnds.values()]), new Promise(r => setTimeout(r, Math.max(0, deadline - Date.now())).unref?.())]);

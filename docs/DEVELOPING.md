@@ -12,7 +12,8 @@ code, comments, tests, fixtures or docs (the privacy scan checks against a priva
 - `src/hearing.mjs` (0.2.0): the watch on whether she still hears the table; the session mends and the bot tells the owner.
 - `src/sitefeed.mjs` (0.2.1): the names said at a table sent live to its game's site (`docs/features/livenames.md`).
 - `src/dm.mjs` and `src/outbox.mjs` (0.2.0): direct replies to her contacts and the approved messages she sends
-  (`docs/features/messages.md`). `src/tidy.mjs` (0.2.1): `npm run tidy`.
+  (`docs/features/messages.md`). `src/newer.mjs` (0.2.4): tells the owner when a newer Claude model is out
+  (`docs/features/newer-models.md`). `src/tidy.mjs` (0.2.1): `npm run tidy`.
 - Smaller pieces: `src/config.mjs` (settings, the table files, `readText`), `src/log.mjs` (the logger and key blanking),
   `src/capture.mjs`, `src/audio.mjs` and `src/speech.mjs` (sound in and out, sentence cutting), `src/selftest.mjs`
   (Test Angel.cmd's cases).
@@ -103,6 +104,7 @@ nothing from her: defaults fill the gap.
 | hearing | `docs/features/hearing.md` | src/hearing.mjs | 23 |
 | livenames | `docs/features/livenames.md` | src/sitefeed.mjs | 19 |
 | messages | `docs/features/messages.md` | src/outbox.mjs, src/dm.mjs | 27 |
+| newer-models | `docs/features/newer-models.md` | src/newer.mjs | 10 |
 | session | `docs/features/session.md` | src/session.mjs | 26 |
 | setup | `docs/features/setup.md` | Install Angel.cmd, Test Angel.cmd, src/selftest.mjs, src/config.mjs, src/log.mjs, src/setup.mjs, src/check.mjs, src/services.mjs, src/main.mjs | 13 |
 | tables | `docs/features/tables.md` | src/tables.mjs | 41 |

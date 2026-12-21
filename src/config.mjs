@@ -38,6 +38,9 @@ export const DEFAULTS = Object.freeze({
   outbox: true,
   /* answer direct messages from a contact with notes in data/contacts.json, from those notes only (src/dm.mjs) */
   directReplies: true,
+  /* a few times a day, look whether a newer Claude model is out and tell the owner by direct message (src/newer.mjs);
+     nothing is switched */
+  newerModels: true,
   /* a pause this long ends a piece of speech */
   silenceMs: 900,
   /* a long monologue is cut into pieces this long so the transcript keeps up */
