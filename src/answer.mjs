@@ -179,7 +179,7 @@ export async function answerQuestion({ claude, aon, model, maxTokens = 1500, sys
   }
 
   async function rounds(streamed) {
-    /* The last round says "answer now" instead of forcing the answer tool: Sonnet 5.5 refuses a forced tool_choice
+    /* The last round says "answer now" instead of forcing the answer tool: Sonnet (5.5 and later) refuses a forced tool_choice
        ("type tool and any are not supported for this model", live 2026-11-14 on a long question). The tools stay
        the same in every round: Claude accepts her earlier thinking back only while what came before it is unchanged
        (the thinking docs, read 2026-11-14), and the same tools keep the cached prompt in use. If she asks for

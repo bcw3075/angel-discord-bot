@@ -105,8 +105,8 @@ be read. The most useful:
 - `maxDailyDollars`: the same for the whole day, everything included (default 10).
 - `guildId`: the server she answers in, saved by setup when she's in exactly one (step 5). Empty means every server
   she's in. Not used once there are tables (each `table.json` names its server).
-- `answerModel`: `claude-sonnet-5-5` by default; `claude-opus-5-5` is slower and costs about twice as much. This one
-  isn't in the file until you add it: a new line such as `"answerModel": "claude-opus-5-5",` after the first `{`.
+- `answerModel`: `claude-sonnet-5-6` by default; `claude-opus-5-6` is slower and costs about twice as much. This one
+  isn't in the file until you add it: a new line such as `"answerModel": "claude-opus-5-6",` after the first `{`.
 - `speakAsWritten`: she starts speaking as soon as her first sentence is written, while she finishes the rest
   (default true; false makes her wait for the whole answer, as before 0.1.2).
 - `replyWindowMs`: how long after she stops talking the person she answered can reply without saying her name (default 60000, a minute).

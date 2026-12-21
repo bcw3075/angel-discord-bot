@@ -22,7 +22,7 @@ export const DEFAULTS = Object.freeze({
   deepgramApiKey: "",
   /* the server Angel answers in; setup fills it when the bot is in exactly one server */
   guildId: "",
-  answerModel: "claude-sonnet-5-5",
+  answerModel: "claude-sonnet-5-6",
   gateModel: "claude-haiku-5-5",
   maxAnswerTokens: 3000,
   sttModel: "nova-3",
@@ -79,10 +79,12 @@ export const DEFAULTS = Object.freeze({
      more once, then each question inside the hour reads it and starts the hour again. */
   answerCacheTtl: "1h",
   /* dollars per million tokens: [fresh input, 5-minute cache write, cache read, output], and a 1-hour cache write
-     as a fifth number if it ever isn't twice the input price (Claude pricing page, checked 2026-11-13) */
+     as a fifth number if it ever isn't twice the input price (Claude pricing page, checked 2026-12-21) */
   prices: {
+    "claude-sonnet-5-6": [2, 2.5, 0.1, 10],
     "claude-sonnet-5-5": [2, 2.5, 0.1, 10],
     "claude-haiku-5-5": [0.1, 0.125, 0.01, 0.5],
+    "claude-opus-5-6": [4, 5, 0.2, 20],
     "claude-opus-5-5": [4, 5, 0.2, 20],
   },
   /* Deepgram pay-as-you-go (checked 2026-11-12): Nova-3 pre-recorded per minute, key terms per minute, voice per 1,000 characters */
