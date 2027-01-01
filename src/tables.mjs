@@ -52,6 +52,13 @@ export function readTable(dir, problems = []) {
     problems.push(`tables/${name}: she can only answer rules for Pathfinder 2e so far, not ${JSON.stringify(game || "a game not named")}, so she only listens there`);
     answers = false;
   }
+  /* the name people see (the owner, 2027-01-01: a campaign was renamed): the folder keeps its name, because the
+     transcripts, and every setting that names the table, go by it. Left out or wrong, the folder's name is shown. */
+  let title = "";
+  if (raw.title !== undefined && raw.title !== null) {
+    if (typeof raw.title === "string") title = raw.title.replace(/[*_`~|<>@\\\p{Cc}]/gu, "").replace(/\s+/g, " ").trim().slice(0, 80).trim();
+    if (!title) problems.push(`tables/${name}/${TABLE_FILE}: "title" should be the name to show, in quote marks, not ${JSON.stringify(raw.title)}, so the folder's name is shown`);
+  }
   const keptBy = String(raw.transcriptKeptBy ?? "").trim().slice(0, 40);
   /* a table used only when it is named in /angel join's table choice (2026-12-05: a second game played in the same
      channels as the server's usual table); anything but true leaves it off, with a problem line when it was wrong */
@@ -101,10 +108,13 @@ export function readTable(dir, problems = []) {
   const quietTest = raw.quietTest === true;
   if (raw.quietTest !== undefined && typeof raw.quietTest !== "boolean") problems.push(`tables/${name}/${TABLE_FILE}: "quietTest" should be true or false, not ${JSON.stringify(raw.quietTest)}, so it is off`);
   return {
-    name, dir, server, channels, game, answers, keptBy, costs, site, byName, shared, quietTest,
+    name, title, dir, server, channels, game, answers, keptBy, costs, site, byName, shared, quietTest,
     files: Object.fromEntries(Object.entries(FILE_NAMES).map(([k, f]) => [k, path.join(dir, f)])),
   };
 }
+
+/* what people are shown for a table: its title, else its folder's name. Never used to find a table or a folder. */
+export const shownName = t => t?.title || t?.name || "";
 
 /* The tables there are. `legacy` is the one table of a folder with no tables/: the files beside the code, the server
    from config.json. */
@@ -194,31 +204,36 @@ export function pickTable(tables, guild, channel, { name = null } = {}) {
     const want = String(name).trim().toLowerCase();
     const matches = all.filter(t => !t.legacy && t.name.toLowerCase() === want);
     /* two folders differing only in case (possible off Windows): neither, rather than whichever sorts first (review 17) */
-    const named = matches.length === 1 ? matches[0] : matches.find(t => t.name === String(name).trim()) ?? null;
-    return named ? { table: named, byName: true } : { table: null, why: "noSuch", asked: String(name).trim().slice(0, 60), names: all.filter(t => !t.legacy).map(t => t.name) };
+    let named = matches.length === 1 ? matches[0] : matches.find(t => t.name === String(name).trim()) ?? null;
+    /* the title typed out whole without picking it from the list; a folder's name always wins over a title */
+    if (!matches.length) {
+      const titled = all.filter(t => !t.legacy && t.title && t.title.toLowerCase() === want);
+      if (titled.length === 1) named = titled[0];
+    }
+    return named ? { table: named, byName: true } : { table: null, why: "noSuch", asked: String(name).trim().slice(0, 60), names: all.filter(t => !t.legacy).map(shownName) };
   }
   const here = all.filter(t => !t.byName);
-  if (!here.length) return all.length ? { table: null, why: "byNameOnly", names: all.map(t => t.name) } : { table: null, why: "none" };
+  if (!here.length) return all.length ? { table: null, why: "byNameOnly", names: all.map(shownName) } : { table: null, why: "none" };
   /* a channel that couldn't be looked up (a thread whose parent is unknown) can't be told apart where tables share a
      server (review 2 of 0.2.0) */
   if (channel?.unknown && here.length > 1) return { table: null, why: "unknown" };
   const byChannel = here.filter(t => namesChannel(t, channel));
   if (byChannel.length === 1) return { table: byChannel[0] };
-  if (byChannel.length > 1) return { table: null, why: "several", names: byChannel.map(t => t.name) };
+  if (byChannel.length > 1) return { table: null, why: "several", names: byChannel.map(shownName) };
   if (here.length === 1) return { table: here[0] };
   const wholeServer = here.filter(t => !t.channels.length);
   if (wholeServer.length === 1) return { table: wholeServer[0] };
-  return { table: null, why: "several", names: here.map(t => t.name) };
+  return { table: null, why: "several", names: here.map(shownName) };
 }
 
-/* /angel join's table choice as it is typed: the tables on this server whose name has the typed text, at most 25
+/* /angel join's table choice as it is typed: the tables on this server whose name or title has the typed text, at most 25
    (Discord's limit), the server's usual tables first */
 export function tableChoices(tables, guild, typed = "") {
   const want = String(typed ?? "").trim().toLowerCase();
   /* Discord refuses the whole list over a value longer than the option allows (60) or a name over 100 (review 17) */
-  return tables.list.filter(t => !t.legacy && onServer(t, guild) && t.name.length <= 60 && t.name.toLowerCase().includes(want))
-    .sort((a, b) => Number(a.byName) - Number(b.byName) || a.name.localeCompare(b.name))
-    .slice(0, 25).map(t => ({ name: t.byName ? `${t.name} (picked by name)` : t.name, value: t.name }));
+  return tables.list.filter(t => !t.legacy && onServer(t, guild) && t.name.length <= 60 && (t.name.toLowerCase().includes(want) || shownName(t).toLowerCase().includes(want)))
+    .sort((a, b) => Number(a.byName) - Number(b.byName) || shownName(a).localeCompare(shownName(b)))
+    .slice(0, 25).map(t => ({ name: t.byName ? `${shownName(t)} (picked by name)` : shownName(t), value: t.name }));
 }
 
 /* Before 0.2.0 a table's files sat beside the code. Once tables/ exists they move into the table they belonged to,
@@ -267,5 +282,5 @@ export function answeringTable(tables) {
 export function describeTable(t) {
   if (t.legacy) return `one table (the files beside the code)${t.server ? `, server ${t.server}` : ", every server I'm in"}, answering`;
   const where = t.channels.length ? `${t.server}, ${t.channels.map(c => `#${c}`).join(", ")}` : `${t.server}, every channel`;
-  return `${where}${t.byName ? " (only when picked by name in /angel join)" : ""}; ${t.game || "game not named"}; ${t.answers ? "answering" : "listening only"}${t.site ? "; names sent live to its site" : ""}`;
+  return `${t.title ? `shown as "${t.title}"; ` : ""}${where}${t.byName ? " (only when picked by name in /angel join)" : ""}; ${t.game || "game not named"}; ${t.answers ? "answering" : "listening only"}${t.site ? "; names sent live to its site" : ""}`;
 }

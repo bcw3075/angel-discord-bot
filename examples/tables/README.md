@@ -11,6 +11,9 @@ Nothing in one folder ever reaches another table. Copy `example-table` and chang
   a named channel picks this table even when another table is on the same server. Leave it out to serve the whole
   server. Name the table's voice channel too: `/angel join` typed elsewhere while you sit in it is then refused,
   so one table's game is never heard as another's.
+- `title` (optional): the name people see for this table in `/angel join`'s choice and Angel's messages, for example
+  `"The Long Road"`. Left out: the folder's name. Change this, not the folder, when a campaign gets a new name: the
+  transcripts are kept under the folder's name.
 - `game`: the game. Angel can answer rules questions for Pathfinder 2e only; any other game is listen-only.
 - `answers`: `true` to answer questions, `false` to only listen and keep the transcript (she says so once in writing
   and never speaks). Left out or unreadable means `false`.

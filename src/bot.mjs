@@ -12,7 +12,7 @@ import { feedFor } from "./sitefeed.mjs";
 import { typedAnswer, shortQuestion } from "./answer.mjs";
 import { isStopRequest } from "./wake.mjs";
 import { readSpeakers, writeSpeakers, readText, DATA_DIR, LOCAL_FILES } from "./config.mjs";
-import { loadTables, pickTable, tableChoices, namedBy, onServer, pinServers, describeTable, TABLES_DIR } from "./tables.mjs";
+import { loadTables, pickTable, tableChoices, namedBy, onServer, pinServers, describeTable, shownName, TABLES_DIR } from "./tables.mjs";
 import { inviteUrl } from "./setup.mjs";
 import { Outbox, placesOf } from "./outbox.mjs";
 import { ModelWatch } from "./newer.mjs";
@@ -457,7 +457,7 @@ export class AngelBot {
       const name = String(i.values?.[0] ?? "");
       const pick = pickTable(this.tables(), g, i.channel ?? { id: i.channelId }, { name });
       /* "Picked", not "Joining": the checks (who may, already in, the cap) come after (review 21) */
-      try { await i.update({ content: pick.table ? `Picked **${pick.table.name}**.` : noTableText(pick), components: [] }); }
+      try { await i.update({ content: pick.table ? `Picked **${shownName(pick.table)}**.` : noTableText(pick), components: [] }); }
       catch (e) { return this.log.warn(`couldn't take the table picked for /angel join: ${e.message}`); }
       if (!pick.table) return;
       return this.join(afterPick(i), pick);
@@ -492,7 +492,7 @@ export class AngelBot {
     /* only while the session's table still exists: a table renamed, or tables/ made during a session, never locks
        leave and stop (review 4); a channel with no table may still end it */
     if (["leave", "stop", "status", "rejoin"].includes(sub) && live && pick.table && !this.sameTable(live, pick.table) && this.tables().list.some(t => this.sameTable(live, t) && onServer(t, i.guild ?? { id: i.guildId }))) {
-      return i.reply({ content: `I'm listening for another table on this server right now (${live.table.name}). Use \`/angel ${sub}\` in its channel.`, ...EPHEMERAL });
+      return i.reply({ content: `I'm listening for another table on this server right now (${shownName(live.table)}). Use \`/angel ${sub}\` in its channel.`, ...EPHEMERAL });
     }
     if (sub === "leave") {
       if (!live) return i.reply({ content: "I'm not in a voice channel right now.", ...EPHEMERAL });
@@ -583,7 +583,7 @@ export class AngelBot {
     const naming = namedBy(this.tables(), channel.guild ?? i.guild, channel);
     /* a table picked by name is the caller's own choice, made for a game played in another table's channels (review 17);
        only a by-name table: a channel table picked from the list or typed still keeps to its own channels (review 21) */
-    if (!(pick.byName && table.byName) && naming.length && !naming.some(t => t.name === table.name)) return i.reply({ content: `That voice channel belongs to another table (${naming.map(t => t.name).join(", ")}). Type \`/angel join\` in that table's text channel.`, ...EPHEMERAL });
+    if (!(pick.byName && table.byName) && naming.length && !naming.some(t => t.name === table.name)) return i.reply({ content: `That voice channel belongs to another table (${naming.map(shownName).join(", ")}). Type \`/angel join\` in that table's text channel.`, ...EPHEMERAL });
     if (this.sessions.has(i.guildId)) return i.reply({ content: `I'm already listening in <#${this.sessions.get(i.guildId).voiceChannelId}>.`, ...EPHEMERAL });
     /* marked before the first await, so a second /angel join in the same moment can't make a second session */
     if (this.joining.has(i.guildId)) return i.reply({ content: "I'm already on my way in.", ...EPHEMERAL });
@@ -785,7 +785,7 @@ export class AngelBot {
     /* the direct message isn't waited for, so a slow one never holds up the next session's summary at shutdown
        (review 13); `costNote` is there for the tests */
     if (!inPublic) {
-      const where = [guild?.name, live.table?.name ? `table ${live.table.name}` : ""].filter(Boolean).join(", ");
+      const where = [guild?.name, live.table?.name ? `table ${shownName(live.table)}` : ""].filter(Boolean).join(", ");
       this.costNote = this.sendOut({ to: "owner", text: `${where ? `${where}: ` : ""}${summaryText(s)}` })
         .then(() => this.log.info("the session's cost was sent to the owner by direct message"))
         .catch(e => this.log.warn(`couldn't send the owner the session's cost: ${e.message}`));
