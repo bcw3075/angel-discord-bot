@@ -17,7 +17,7 @@ Names said at the table sent live to the game's site, so its journal can link th
 
 ## How it works
 - `src/tables.mjs` reads `site: { game, url, apikey, keyFile? }` from `table.json`: the site's id for the game (a UUID), the site's https address and its public (publishable) key. Any of them wrong leaves the feed off with why in the log.
-- At `/angel join`, `bot.mjs` makes a `SiteFeed` (`feedFor`) when the table has a site block and the key file reads; the session's `Transcript` gets `onLine`, which hands each new line to `feed.push`. `feed.start()` runs the 3 s rounds; `bot.end()` ends the feed too.
+- At `/angel join`, `bot.mjs` makes a `SiteFeed` (`feedFor`) when the table has a site block and the key file reads; the session's `Transcript` gets `onLine`, which hands each new line to its `push`. `feed.start()` runs the 3 s rounds; `bot.end()` ends the feed too.
 - Calls: `POST <url>/rest/v1/rpc/journal_heard` with headers `apikey` and `Content-Type: application/json`, body `{ in_key, in_game, in_text }`; answer `{ on, changed }`. `POST <url>/rest/v1/rpc/journal_heard_end` with `{ in_key, in_game }`. Each call times out after 10 s.
 - A relative `keyFile` is beside the code, not wherever she was started from. A key file that is missing, empty, too short or not one line of letters, digits, `-` and `_` is said so in the log (never the key).
 - At the end the log has one line: sends, lines and names the site marked.

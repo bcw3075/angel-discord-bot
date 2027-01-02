@@ -750,6 +750,11 @@ test("dc-18: a transcription still running at the end is booked when it finishes
   assert.ok(Math.abs(bot.spentToday() - booked - 0.03) < 1e-9);
 });
 
+test("(qk-30) closing the bot books a late cost that is known, though another call is still out", async () => {
+  const w = world(), { bot } = makeBot(); await bot.onInteraction(interaction(w, "join")); const session = bot.sessions.get("g1").session; session.transcribing.add({ at: Date.now(), done: new Promise(() => {}) });
+  await bot.end("g1", "test"); const booked = bot.spentToday(); session.costs.claude += 0.01; const t = Date.now(), awake = setInterval(() => {}, 1000); await bot.stop(); clearInterval(awake); assert.ok(Math.abs(bot.spentToday() - booked - 0.01) < 1e-9); assert.ok(Date.now() - t < 3200);
+});
+
 test("dc-19: the client's default stops pings, so an edit given a plain string carries no-ping too (security note ABS-8)", async () => {
   const { Client, MessagePayload } = await import("discord.js");
   const { clientOptions } = await import("../src/bot.mjs");
@@ -875,4 +880,13 @@ test("(dc-20) when speakers.json names a GM, a server admin not in it can't star
   await bot.onInteraction(named);
   assert.ok(bot.sessions.has("g1"));
   clearInterval(bot.bookTimer);
+});
+
+test("lf-8: a session's lines go to the live hearing feed, its end is told, and a feed that fails never stops a line or the join", async () => {
+  const w = world(), { bot } = makeBot(), got = []; let ended = 0;
+  bot.liveFeedFor = (table, { session }) => { assert.match(session, /^\d{4}-\d\d-\d\d_\d{4}$/); return { push: l => { got.push(l.text); throw new Error("broken"); }, end: async () => { ended++; throw new Error("broken"); }, drop() {} }; };
+  await bot.onInteraction(interaction(w, "join"));
+  const live = bot.sessions.get("g1"); live.session.transcript.add({ speaker: "Dana", role: "GM", text: "hello" });
+  assert.deepEqual(got, ["hello"]); assert.equal(live.session.transcript.lines.at(-1).text, "hello");
+  await bot.end("g1", "test"); await sleep(5); assert.equal(ended, 1); assert.equal(bot.feedEnds.size, 0);
 });

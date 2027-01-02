@@ -1,5 +1,6 @@
 /* The services Angel's sessions use, built from config.json: Claude, Archives of Nethys, Deepgram's listening and
    voice, the "was that for me?" check and the answering. One place, so the bot and `npm run check` use the same wiring. */
+import { quickAnswer } from "./quick.mjs";
 import path from "node:path";
 import { readHouseRules, readKeyterms, DATA_DIR } from "./config.mjs";
 import { Claude } from "./claude.mjs";
@@ -41,6 +42,8 @@ export function buildServices(cfg, { fetchImpl = fetch, dataDir = DATA_DIR } = {
     /* a busy table (0.1.3): what a line said while she holds an answer means, and her own "I'm ready" words */
     hold: ({ contextText, lastText, bareText, asker, question, cutIn, ready }) => holdCheck({ claude, model: cfg.gateModel, contextText, lastText, bareText, asker, question, cutIn, ready }),
     readyLine: ({ question, asker, earlier }) => readyLine({ claude, model: cfg.gateModel, question, asker, earlier }),
+    /* the quick answers: one short reply, no lookup */
+    quick: q => quickAnswer({ claude, model: cfg.quickModel, ...q }),
     /* house rules are read for each question, so an edit to house-rules.md counts at once; the asking table's own
        (0.2.0), never another table's */
     answer: ({ conversation, question, asker, via, gmName, onSay, meaning, lastReply, table = null }) => answerQuestion({
