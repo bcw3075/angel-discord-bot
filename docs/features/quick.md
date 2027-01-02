@@ -19,6 +19,7 @@ Somebody says her name and two or three seconds later her answer is on the page:
 ## How it works
 - `gather` calls back at each pause; `VoiceLink` emits "lull"; `Session.onLull` decodes the piece so far with a decoder of its own, transcribes it, and if it is for her (`Quick.wants`: her name, or the one she answered in the last 20 s) begins the answer. At most 4 such hearings a piece, none past 15 s, none for an account people share.
 - When the piece ends with the same number of packets, `hearOnly` takes those words and that answer: nothing is heard or paid twice. Otherwise both are thrown away and the whole piece gets its own.
+- Her reply is posted in the session's thread in Discord, and the bridge can also write it on the owner's live journal (its `tableShow`).
 - The line goes to the bridge marked `quick`; her reply goes with `re` (the line's number) and `handed` when the chat must act. `[not me]` sends `skip`. When nothing comes back the bridge wakes the chat for the line after 5 s by itself, so a failure here is never silence.
 - The log says how long each took from the last word, and a line of totals at the end.
 

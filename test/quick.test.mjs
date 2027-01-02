@@ -13,13 +13,13 @@ import { FakeStream, tonePackets, sleep } from "./helpers.mjs";
 class FakeVoice extends EventEmitter { stopSpeaking() {} inEchoWindow() { return false; } leave() {} shouldListen() { return true; } ignore() {} }
 const made = []; afterEach(() => { for (const s of made.splice(0)) s.end(); });
 function setup({ say = "Loud and clear. [on it]", words = ["Angel, can you hear us?"], share = {}, cfg = {}, sttMs = 0, askMs = 0, maxDollars = 3 } = {}) {
-  const asked = [], heard = [], settled = [], pushed = [], logs = [], voice = new FakeVoice();
+  const asked = [], heard = [], settled = [], pushed = [], logs = [], posted = [], voice = new FakeVoice();
   const quick = new Quick({ maxDollars, settle: l => settled.push(l.text), log: { info: m => logs.push(m), warn: m => logs.push(m) }, ask: async q => { asked.push(q); await sleep(askMs); if (say instanceof Error) throw say; return { raw: typeof say === "function" ? say(q) : say, dollars: 0.002 }; } });
-  const s = new Session({ cfg: { ...DEFAULTS, hearingCheckMs: 3_600_000, ...cfg }, voice, quick, shared: share, post: { send: async () => ({}) },
+  const s = new Session({ cfg: { ...DEFAULTS, hearingCheckMs: 3_600_000, ...cfg }, voice, quick, shared: share, post: { send: async t => { posted.push(t); return {}; } },
     stt: async () => { const t = words[Math.min(heard.length, words.length - 1)]; heard.push(t); await sleep(sttMs); if (t instanceof Error) throw t; return { text: t, seconds: 60 }; },
     tts: async () => [], gate: async () => { throw new Error("the old path ran"); }, answer: async () => { throw new Error("the old path ran"); }, speakerOf: id => ({ name: id, role: id === "Gem" ? "GM" : "player" }),
     transcript: new Transcript({ onLine: l => pushed.push(l) }), log: { info: m => logs.push(m), warn: m => logs.push(m), error: m => logs.push(m) } });
-  made.push(s); return { s, quick, voice, asked, heard, settled, pushed, logs };
+  made.push(s); return { s, quick, voice, asked, heard, settled, pushed, logs, posted };
 }
 const settle = () => sleep(80), P = tonePackets(1), at = Date.now();
 const lull = (x, packets = P, userId = "Sam", startedAt = at) => x.voice.emit("lull", { userId, packets, startedAt });
@@ -44,6 +44,7 @@ test("(qk-4) begun at the pause, said when the piece turns out the same; heard a
   const x = setup(); await x.s.start(); lull(x); await settle(); assert.equal(x.asked.length, 1); assert.equal(x.pushed.length, 0, "nothing is shown before the piece is whole");
   speech(x); await settle(); assert.equal(x.heard.length, 1); assert.equal(x.asked.length, 1);
   assert.deepEqual(x.pushed.map(l => [l.speaker, l.text]), [["Sam", "Angel, can you hear us?"], ["Angel", "Loud and clear."]]);
+  assert.deepEqual(x.posted, ["-# Sam: Angel, can you hear us?\nLoud and clear."]);
   assert.equal(x.pushed[0].mark.quick, true); assert.equal(x.pushed[1].mark.re, x.pushed[0]); assert.equal(x.pushed[1].mark.handed, true);
   assert.ok(!JSON.stringify(x.pushed).includes("mark"), "the marks stay out of the file");
   assert.ok(Math.abs(x.s.costs.claude - 0.002) < 1e-9); assert.ok(x.s.costs.stt > 0.004 && x.s.costs.stt < 0.008); assert.ok(!x.logs.some(m => /old path/.test(m)), x.logs.join());

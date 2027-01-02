@@ -555,6 +555,8 @@ export class Session {
     if (this.ended || !r) return; /* no answer: the bridge wakes the chat for the line by itself */
     if (r.notMe) { this.quick.settle(line); return; }
     this.transcript.add({ at: this.now(), speaker: "Angel", role: "angel", text: r.text, kind: "angel", typed: true, mark: { re: line, handed: r.handed } });
+    /* in the session's thread as well: what was asked, small, and her reply; never waited for */
+    Promise.resolve().then(() => this.post.send(`-# ${line.speaker}: ${shortQuestion(line.text)}\n${r.text}`)).catch(e => this.log.warn(`couldn't post a quick answer: ${e.message}`));
     this.quick.said(line.userId, this.now() - end, r.handed);
   }
 
