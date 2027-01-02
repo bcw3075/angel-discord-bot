@@ -16,11 +16,13 @@ import { readFeed } from "./livefeed.mjs";
 import { readZip } from "./zip.mjs";
 
 export const RELEASE = "https://raw.githubusercontent.com/bcw3075/angel-discord-bot/main/dist/angel-discord-bot.zip";
-const LOOK_MS = 15000, MAX_AGE_MS = 30 * 60000, AHEAD_MS = 5 * 60000, HALF_MS = 120000, MAX_ZIP = 20 * 1024 * 1024, KEEP_BACKUPS = 5;
+const LOOK_MS = 15000, TRIAL_MS = 60000, MAX_AGE_MS = 30 * 60000, AHEAD_MS = 5 * 60000, HALF_MS = 120000, MAX_ZIP = 20 * 1024 * 1024, KEEP_BACKUPS = 5;
 const MAY = /^(src\/(?!main\.mjs$).+|examples\/.+|package\.json|package-lock\.json|README\.md)$/i;
 const hash = b => crypto.createHash("sha256").update(b).digest("hex");
 const readJson = file => { try { return JSON.parse(fs.readFileSync(file, "utf8")); } catch { return null; } };
-const writeWhole = (file, text) => { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file + ".tmp", text); fs.renameSync(file + ".tmp", file); };
+/* on the disk before it counts: what the launcher needs after a power cut */
+const writeSure = (file, data) => { fs.mkdirSync(path.dirname(file), { recursive: true }); const fd = fs.openSync(file, "w"); try { fs.writeFileSync(fd, data); fs.fsyncSync(fd); } finally { fs.closeSync(fd); } };
+const writeWhole = (file, text) => { writeSure(file + ".tmp", text); fs.renameSync(file + ".tmp", file); };
 const stamp = at => new Date(at).toISOString().replace(/[-:]/g, "").replace("T", "-").slice(0, 15);
 
 /* an ask's text checked: { id, at, sha256?, hearing?, quick? }, or { why } */
@@ -55,8 +57,8 @@ export function packagesOf(text) {
 
 export class SelfUpdate {
   /* busy(): in a voice channel or joining one. hold(true): no new session may start. ready(): logged in. restart(): ends the program; its Start window starts it again. */
-  constructor({ root = ROOT, log, busy, hold = () => {}, ready = () => true, restart, fetchImpl = fetch, now = Date.now, lookMs = LOOK_MS }) {
-    Object.assign(this, { root, log, busy, hold, ready, restart, fetchImpl, now, lookMs });
+  constructor({ root = ROOT, log, busy, hold = () => {}, ready = () => true, restart, fetchImpl = fetch, now = Date.now, lookMs = LOOK_MS, trialMs = TRIAL_MS }) {
+    Object.assign(this, { root, log, busy, hold, ready, restart, fetchImpl, now, lookMs, trialMs }); this.since = null;
     this.dir = path.join(root, "updates"); this.askFile = path.join(this.dir, "ask.json"); this.answerFile = path.join(this.dir, "answer.json"); this.lastFile = path.join(this.dir, "last.json");
     this.feedFile = path.join(root, "data", "livefeed.json"); this.looking = null; this.timers = []; this.stopped = false;
   }
@@ -76,12 +78,16 @@ export class SelfUpdate {
     this.log.info(`update ${id ?? "(no id)"}: ${state}: ${text}`);
   }
 
-  /* logged in on the new code: the launcher stops watching it */
+  /* a minute logged in on the new code: the launcher stops watching it (one that falls over right after the login is still on trial) */
   confirm() {
-    if (this.confirmed || !this.ready()) return;
+    if (this.confirmed) return;
+    if (!this.ready()) { this.since = null; return; }
+    if (this.since === null) { this.since = this.now(); process.emit("angel-logged-in"); }
+    if (this.now() - this.since < this.trialMs) return;
     this.confirmed = true;
     const rec = readJson(this.lastFile);
-    if (!rec || rec.confirmed || rec.rolledBack) return;
+    /* failed or half written: the old program is running, and the launcher isn't done putting it back */
+    if (!rec || rec.confirmed || rec.rolledBack || rec.failed || rec.writing) return;
     try { writeWhole(this.lastFile, JSON.stringify({ ...rec, confirmed: new Date(this.now()).toISOString() }, null, 1)); }
     catch (e) { this.confirmed = false; if (!this.warned) { this.warned = true; this.log.warn(`update: couldn't mark it as good (${e.code ?? "error"})`); } return; }
     this.answer(rec.id, "done", `${rec.to} is in and running${rec.switches ? `; ${rec.switches}` : ""}.`, { from: rec.from, to: rec.to, sha256: rec.sha256, files: rec.changed?.length ?? 0, ...(rec.launcherDiffers ? { launcherDiffers: true } : {}) });
@@ -151,20 +157,23 @@ export class SelfUpdate {
 
   /* writes the release over the old files; all of it or nothing. No await in here: nothing else of Angel runs meanwhile */
   install(ask, { version, files, launcher }, feedWas) {
-    const at = n => path.join(this.root, n), now = n => { try { return fs.readFileSync(at(n)); } catch { return null; } };
-    const prev = readJson(this.lastFile), from = readJson(at("package.json"))?.version ?? "unknown", changed = files.filter(f => !now(f.name)?.equals(f.data)), names = new Set(files.map(f => f.name.toLowerCase()));
+    const at = n => path.join(this.root, n), now = n => { try { return fs.readFileSync(at(n)); } catch (e) { if (e.code === "ENOENT" || e.code === "ENOTDIR") return null; throw new Error(`${n} can't be read (${e.code ?? "error"})`); } };
+    const prev = readJson(this.lastFile);
+    /* its backup is the only way back: nothing may be written over it */
+    if (prev && !prev.confirmed && !prev.rolledBack) throw new Error(prev.failed || prev.writing ? "the last update isn't put back yet; my next start goes on with that" : "the last update is still on trial");
+    const from = readJson(at("package.json"))?.version ?? "unknown", changed = files.filter(f => !now(f.name)?.equals(f.data)), names = new Set(files.map(f => f.name.toLowerCase()));
     /* what the last update brought and this release no longer has */
     const had = (prev?.rolledBack ? prev.filesWas : prev?.files) ?? [], removed = had.filter(n => typeof n === "string" && MAY.test(n) && !n.split(/[\\/]/).includes("..") && !names.has(n.toLowerCase()) && now(n));
     if (!changed.length && !removed.length) return { changed: 0, switches: feedWas === null ? null : this.flip(ask, feedWas) };
     const lock = files.find(f => f.name === "package-lock.json"), npm = packagesOf(lock?.data ?? "") !== packagesOf(now("package-lock.json") ?? ""), mine = now("src/main.mjs");
-    const backup = path.join(this.dir, "backup", `${stamp(this.now())}-${from.replace(/[^\w.-]/g, "_")}`), created = changed.filter(f => !now(f.name)).map(f => f.name);
-    for (const n of [...changed.map(f => f.name), ...removed]) { if (created.includes(n)) continue; const b = path.join(backup, n); fs.mkdirSync(path.dirname(b), { recursive: true }); fs.copyFileSync(at(n), b); if (!fs.readFileSync(b).equals(now(n))) throw new Error("the backup didn't read back as written"); }
-    const rec = { id: ask.id, at: new Date(this.now()).toISOString(), from, to: version, sha256: ask.sha256, backup, changed: changed.map(f => f.name), created, removed, files: files.map(f => f.name), filesWas: had, npm, ...(feedWas === null ? {} : { feedWas }),
+    const backup = path.join(this.dir, "backup", `${stamp(this.now())}-${from.replace(/[^\w.-]/g, "_")}`), created = changed.filter(f => !now(f.name)).map(f => f.name), hashes = {};
+    for (const n of [...changed.map(f => f.name), ...removed]) { if (created.includes(n)) continue; const b = path.join(backup, n), old = now(n); writeSure(b, old); hashes[n] = hash(old); if (!fs.readFileSync(b).equals(old)) throw new Error("the backup didn't read back as written"); }
+    const rec = { id: ask.id, at: new Date(this.now()).toISOString(), from, to: version, sha256: ask.sha256, backup, changed: changed.map(f => f.name), created, removed, hashes, files: files.map(f => f.name), filesWas: had, npm, ...(feedWas === null ? {} : { feedWas }),
       ...(launcher && mine && !launcher.equals(mine) ? { launcherDiffers: true } : {}), starts: 0, confirmed: false };
     /* the record first: if the program dies in the middle, the launcher puts the files back */
     writeWhole(this.lastFile, JSON.stringify({ ...rec, writing: true }, null, 1));
     try {
-      for (const f of changed) { fs.mkdirSync(path.dirname(at(f.name)), { recursive: true }); fs.writeFileSync(at(f.name), f.data); }
+      for (const f of changed) { fs.mkdirSync(path.dirname(at(f.name)), { recursive: true }); writeSure(at(f.name), f.data); }
       for (const n of removed) fs.rmSync(at(n), { force: true });
       const wrong = changed.find(f => !now(f.name)?.equals(f.data)); if (wrong) throw new Error(`${wrong.name} didn't read back as written`);
       if (feedWas !== null) rec.switches = this.flip(ask, feedWas);

@@ -1,9 +1,10 @@
 /* Angel's launcher (`npm start`, `Start Angel.cmd`): puts a bad update back, then starts src/app.mjs. No update ever replaces this file (src/selfupdate.mjs),
-   so it still works when an update brought code that won't start. After an update, until the new code is logged in to Discord (`confirmed` in
-   updates/last.json), each start is counted; the fourth puts the old files back. New packages are installed here, before anything has loaded the old ones
+   so it still works when an update brought code that won't start. After an update, until the new code has been logged in to Discord for a minute (`confirmed`
+   in updates/last.json), each start is counted; the fourth puts the old files back. New packages are installed here, before anything has loaded the old ones
    (Windows won't replace a file in use). Plain Node only: nothing of the program is imported but the program itself. */
 import fs from "node:fs";
 import path from "node:path";
+import crypto from "node:crypto";
 import { execSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
@@ -16,15 +17,22 @@ const say = text => {
   console.log(line); try { fs.appendFileSync(path.join(ROOT, "data", "angel.log"), line + "\n"); } catch { /* the window has it */ }
 };
 const read = file => { try { return JSON.parse(fs.readFileSync(file, "utf8")); } catch { return null; } };
-const write = (file, v) => { fs.writeFileSync(file + ".tmp", JSON.stringify(v, null, 1)); fs.renameSync(file + ".tmp", file); };
+/* on the disk before it counts: after a power cut a file only half there would be worse than none */
+const write = (file, v) => { const fd = fs.openSync(file + ".tmp", "w"); try { fs.writeFileSync(fd, JSON.stringify(v, null, 1)); fs.fsyncSync(fd); } finally { fs.closeSync(fd); } fs.renameSync(file + ".tmp", file); };
 const npm = () => { try { execSync(NPM, { cwd: ROOT, stdio: "inherit", timeout: 600000 }); return true; } catch { return false; } };
 
 function putBack(rec, why) {
   say(`${why}: putting ${rec.from} back`);
-  rec.failed = why; const left = [];
+  /* said in the record before a file is touched: cut off in here, the next start goes on with it, and the old program never marks the update as good */
+  rec.failed = why; try { write(LAST, rec); } catch { /* tried again below */ }
+  const left = [];
   for (const n of [...(rec.changed ?? []), ...(rec.removed ?? [])]) {
     if (rec.created?.includes(n)) continue;
-    try { fs.mkdirSync(path.dirname(path.join(ROOT, n)), { recursive: true }); fs.copyFileSync(path.join(rec.backup, n), path.join(ROOT, n)); } catch { left.push(n); }
+    try {
+      const old = fs.readFileSync(path.join(rec.backup, n));
+      if (rec.hashes?.[n] && crypto.createHash("sha256").update(old).digest("hex") !== rec.hashes[n]) throw new Error("a damaged backup");
+      fs.mkdirSync(path.dirname(path.join(ROOT, n)), { recursive: true }); fs.writeFileSync(path.join(ROOT, n), old);
+    } catch { left.push(n); }
   }
   for (const n of rec.created ?? []) try { fs.rmSync(path.join(ROOT, n), { force: true }); } catch { if (fs.existsSync(path.join(ROOT, n))) left.push(n); }
   /* the switches the same ask turned go back with the files */
@@ -55,7 +63,10 @@ if (rec && !rec.confirmed && !rec.rolledBack) {
     /* "needs setup" ends Start Angel.cmd's loop, and with it the way back: not while an update is on trial */
     process.on("exit", code => { if (code === 2 && waiting()) process.exitCode = 1; });
     /* running but never logged in counts as a start that failed */
-    setTimeout(() => { if (waiting()) { say("not logged in after three minutes: starting again"); process.exit(1); } }, START_MS).unref();
+    if (!rec.failed) {
+      const limit = setTimeout(() => { if (waiting()) { say("not logged in after three minutes: starting again"); process.exit(1); } }, START_MS); limit.unref();
+      process.once("angel-logged-in", () => clearTimeout(limit));
+    }
   }
 }
 

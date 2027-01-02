@@ -113,7 +113,7 @@ nothing from her: defaults fill the gap.
 | setup | `docs/features/setup.md` | Install Angel.cmd, Test Angel.cmd, src/selftest.mjs, src/config.mjs, src/log.mjs, src/setup.mjs, src/check.mjs, src/services.mjs, src/app.mjs | 13 |
 | tables | `docs/features/tables.md` | src/tables.mjs | 47 |
 | transcript | `docs/features/transcript.md` | src/transcript.mjs, src/tidy.mjs | 8 |
-| updates | `docs/features/updates.md` | src/main.mjs, src/selfupdate.mjs, src/zip.mjs | 19 |
+| updates | `docs/features/updates.md` | src/main.mjs, src/selfupdate.mjs, src/zip.mjs | 22 |
 | voice | `docs/features/voice.md` | src/voice.mjs, src/capture.mjs, src/audio.mjs | 8 |
 | wake | `docs/features/wake.md` | src/wake.mjs | 14 |
 <!-- feature-index:end -->

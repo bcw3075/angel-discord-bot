@@ -17,10 +17,10 @@ Angel puts in her own updates: a Claude chat leaves one small file in her folder
 
 ## How it works
 - The ask, `updates/ask.json`: `{ "id": "2027-01-02-a", "at": "2027-01-02T21:00:00Z", "sha256": "...", "hearing": true, "quick": false }`, with at least one of the last three and a new id each time. She looks every 15 seconds and takes the file away once it is answered.
-- The answer, `updates/answer.json`: `state` is `waiting` (in a voice channel), `working`, `restarting`, `done`, `refused`, `expired`, `failed` or `rolled back`, with `text` in plain words. The log has the same. `done` for a release comes only from the new code, once it is logged in to Discord.
+- The answer, `updates/answer.json`: `state` is `waiting` (in a voice channel), `working`, `restarting`, `done`, `refused`, `expired`, `failed` or `rolled back`, with `text` in plain words. The log has the same. `done` for a release comes only from the new code, once it has been logged in to Discord for a minute.
 - Switches alone need no restart: they count from the next `/angel join`.
 - A release: download (no redirect), hash, read the zip, back up what it replaces to `updates/backup/<time>-<version>/` (the newest five are kept), write the record `updates/last.json`, write the files, read them back. No other part of the bot runs between the last look at the voice channels and the restart. Then exit code 4, and `Start Angel.cmd` starts her again after ten seconds.
-- `src/main.mjs`, the launcher, runs first: it counts starts until the record is `confirmed`. New packages (when the lock file asks for others) are installed there, before anything has loaded the old ones, without their install scripts. It puts the old files, packages and switches back when the files were only half written, when the packages can't be installed, or when three starts didn't log in (a start that hangs is ended after three minutes). While a release is on trial, exit code 2 is turned into 1, since 2 ends `Start Angel.cmd`'s loop.
+- `src/main.mjs`, the launcher, runs first: it counts starts until the record is `confirmed`. New packages (when the lock file asks for others) are installed there, before anything has loaded the old ones, without their install scripts. It puts the old files, packages and switches back when the files were only half written, when the packages can't be installed, or when three starts didn't stay logged in for a minute (a start that waits for ever is ended after three minutes). What it couldn't put back stays on its list (`failed` in the record): each start goes on with it, the old program never calls that update good, and no other update is taken until it is done. While a release is on trial, exit code 2 is turned into 1, since 2 ends `Start Angel.cmd`'s loop.
 - It needs that loop: started with `npm start`, an update ends the program and nothing starts it again.
 
 ## Checks
@@ -42,8 +42,13 @@ Angel puts in her own updates: a Claude chat leaves one small file in her folder
 - (up-16) {unit} what can't be put back is said and tried again (`test/selfupdate.test.mjs`).
 - (up-17) {unit} no record or a broken one: she just starts (`test/selfupdate.test.mjs`).
 - (up-18) {unit} no `/angel join` between the files and the restart (`test/bot.test.mjs`).
+- (up-20) {unit} after a way back that isn't finished the old program doesn't call the update good, and no other goes in (`test/selfupdate.test.mjs`).
+- (up-21) {unit} a program that falls over right after its login is put back (`test/selfupdate.test.mjs`).
+- (up-22) {unit} a file that can't be read, and a damaged backup, stop it instead of being taken as new or good (`test/selfupdate.test.mjs`).
 - (up-19) {live} the owner's PC, nobody in voice: one real update, one release that can't start put back by itself, one switch.
 
 ## Traps
+- What the way back doesn't cover: a fault that shows only after the first minute (in `/angel join`, say), a program that spins without a pause at its start, and `updates/last.json` itself damaged or not writable. Then the files go back by hand from `updates/backup/`.
+- An npm install that takes over ten minutes is given up, but on Windows it may run on beside the next one.
 - raw.githubusercontent.com can show the old zip for about five minutes after a push: the ask then fails on its hash; ask again with a new id.
 - Cutting the internet for three starts in a row right after an update also puts the old files back. That is the safe side.

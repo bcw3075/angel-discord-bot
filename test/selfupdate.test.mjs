@@ -34,7 +34,7 @@ function folder(more = {}) {
 }
 function angel(f, buf, o = {}) {
   const s = { busy: false, restarts: 0, held: false, urls: [], log: [], now: NOW }; const add = m => s.log.push(m);
-  s.up = new SelfUpdate({ root: f.root, log: { info: add, warn: add, error: add }, busy: () => s.busy, hold: v => { s.held = v; }, restart: () => { s.restarts++; }, now: () => s.now,
+  s.up = new SelfUpdate({ root: f.root, log: { info: add, warn: add, error: add }, busy: () => s.busy, hold: v => { s.held = v; }, restart: () => { s.restarts++; }, now: () => s.now, trialMs: 0,
     fetchImpl: async (u, opt) => { s.urls.push(u); s.opt = opt; await o.during?.(s); if (o.fetch) return o.fetch(); return new Response(buf); }, ...o.make });
   return s;
 }
@@ -107,9 +107,27 @@ test("up-10: a file that can't be written: every file and switch is put back, no
 });
 test("up-11: the same release again changes nothing; the next one takes away what the last one brought; only changed packages are installed", async () => {
   const one = release("0.2.0", [["src/once.mjs", "x"]]), f = folder(), s = angel(f, one); f.ask({ id: "k", at: at(), sha256: sha(one) }); await s.up.look();
-  const again = angel(f, one); f.ask({ id: "l", at: at(), sha256: sha(one) }); await again.up.look(); assert.equal(again.restarts, 0); assert.match(answer(f).text, /already in/);
-  const two = release("0.3.0", [], "2"), t = angel(f, two); f.ask({ id: "m", at: at(1), sha256: sha(two) }); await t.up.look(); assert.equal(f.get("src/once.mjs"), null); assert.equal(f.get("src/old.mjs"), "// old\n"); assert.equal(f.json("updates/last.json").npm, true);
+  const again = angel(f, one); again.up.confirm(); f.ask({ id: "l", at: at(), sha256: sha(one) }); await again.up.look(); assert.equal(again.restarts, 0); assert.match(answer(f).text, /already in/);
+  const two = release("0.3.0", [], "2"), t = angel(f, two); t.up.confirm(); f.ask({ id: "m", at: at(1), sha256: sha(two) }); await t.up.look(); assert.equal(f.get("src/once.mjs"), null); assert.equal(f.get("src/old.mjs"), "// old\n"); assert.equal(f.json("updates/last.json").npm, true);
   assert.equal(packagesOf(lock("1")), packagesOf(lock("2"))); assert.notEqual(packagesOf(lock("1", "1")), packagesOf(lock("1", "2")));
+});
+
+test("up-20: after a way back that isn't finished the old program doesn't call the update good, and no other goes in", async () => {
+  for (const open of [{ failed: "x" }, { writing: true }]) {
+    const z = release("0.3.0"), f = folder(), before = f.all(), rec = { id: "q", from: "0.1.0", to: "0.2.0", starts: 1, ...open }; f.put("updates/last.json", JSON.stringify(rec)); f.put("updates/answer.json", JSON.stringify({ id: "q", state: "failed" }));
+    f.ask({ id: "r", at: at(), sha256: sha(z) }); const s = angel(f, z); s.up.confirm(); assert.equal(answer(f).id, "q"); assert.equal(answer(f).state, "failed"); await s.up.look();
+    assert.match(answer(f).text, /isn't put back yet/); assert.deepEqual(f.json("updates/last.json"), rec); assert.deepEqual(f.all(), before); assert.equal(s.restarts, 0);
+  }
+});
+test("up-21: good only after a minute logged in, counted again after a lost login", () => {
+  const f = folder(); f.put("updates/last.json", JSON.stringify({ id: "q", from: "1", to: "2" })); let on = true; const s = angel(f, null, { make: { trialMs: 60000, ready: () => on } }), good = () => !!f.json("updates/last.json").confirmed;
+  s.up.confirm(); s.now += 59000; s.up.confirm(); assert.equal(good(), false); on = false; s.up.confirm(); on = true; s.now += 2000; s.up.confirm(); assert.equal(good(), false); s.now += 60000; s.up.confirm(); assert.equal(good(), true);
+});
+test("up-22: a file that can't be read isn't taken as new", async () => {
+  const z = release("0.2.0"), f = folder(), before = f.all(), s = angel(f, z), real = fs.readFileSync; f.ask({ id: "u", at: at(), sha256: sha(z) });
+  fs.readFileSync = (p, ...a) => { if (String(p).endsWith(path.join("src", "app.mjs")) && !String(p).includes("backup")) throw Object.assign(new Error("x"), { code: "EBUSY" }); return real(p, ...a); };
+  try { await s.up.look(); } finally { fs.readFileSync = real; }
+  assert.equal(answer(f).state, "failed"); assert.match(answer(f).text, /can't be read \(EBUSY\)/); assert.deepEqual(f.all(), before); assert.equal(s.restarts, 0);
 });
 
 /* ---- the launcher, really started ---- */
@@ -143,5 +161,16 @@ test("up-16: what can't be put back is said, and tried again at the next start",
   const { f } = await updated("process.exit(6);", { dep: "2", more: { "npm-fail.txt": "" } }), b = f.json("updates/last.json").backup; fs.renameSync(path.join(b, "src/app.mjs"), path.join(b, "away"));
   assert.equal(start(f).code, 6); assert.equal(answer(f).state, "failed"); assert.match(answer(f).text, /src\/app\.mjs/); fs.renameSync(path.join(b, "away"), path.join(b, "src/app.mjs"));
   assert.equal(start(f).code, 5); assert.equal(answer(f).state, "rolled back");
+});
+test("up-21: a program that logs in and falls over is put back; one that is logged in isn't ended by the three minutes", async () => {
+  const { f } = await updated("process.emit('angel-logged-in'); setTimeout(() => process.exit(7), 700);"), env = { ANGEL_TEST_START_MS: "300" };
+  for (let i = 0; i < 3; i++) assert.equal(start(f, env).code, 7); assert.equal(start(f, env).code, 5); assert.equal(answer(f).state, "rolled back");
+});
+test("up-22: a damaged backup isn't put back as if it were good; cut off on the way back, the next start goes on", async () => {
+  const { f } = await updated("process.exit(6);", { dep: "2", more: { "npm-fail.txt": "" } }), b = path.join(f.json("updates/last.json").backup, "src/app.mjs"), good = fs.readFileSync(b); fs.writeFileSync(b, "");
+  assert.equal(start(f).code, 6); assert.equal(answer(f).state, "failed"); assert.ok(f.json("updates/last.json").failed); fs.writeFileSync(b, good); assert.equal(start(f).code, 5); assert.equal(answer(f).state, "rolled back");
+  /* the record says so before a file is touched: npm, which runs in the middle, sees it */
+  const g = await updated("process.exit(6);", { dep: "2", more: { "npm.cjs": "const fs = require('fs'), r = JSON.parse(fs.readFileSync('updates/last.json')); fs.appendFileSync('seen.txt', String(!!r.failed) + ' '); process.exit(r.failed ? 0 : 1);" } });
+  assert.equal(start(g.f).code, 5); assert.equal(g.f.get("seen.txt"), "false true ");
 });
 test("up-17: no record, a broken one or an old one: she just starts", () => { for (const t of [null, "{ broken", "null", "[]", JSON.stringify({ confirmed: "x" })]) { const f = folder({ "src/app.mjs": "process.exit(5);", ...(t === null ? {} : { "updates/last.json": t }) }); assert.equal(start(f).code, 5, String(t)); assert.equal(f.get("src/app.mjs"), "process.exit(5);"); } });
