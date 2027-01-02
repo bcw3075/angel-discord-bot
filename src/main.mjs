@@ -18,25 +18,30 @@ const say = text => {
 };
 const read = file => { try { return JSON.parse(fs.readFileSync(file, "utf8")); } catch { return null; } };
 /* on the disk before it counts: after a power cut a file only half there would be worse than none */
-const write = (file, v) => { const fd = fs.openSync(file + ".tmp", "w"); try { fs.writeFileSync(fd, JSON.stringify(v, null, 1)); fs.fsyncSync(fd); } finally { fs.closeSync(fd); } fs.renameSync(file + ".tmp", file); };
+const sure = (file, data) => { const fd = fs.openSync(file, "w"); try { fs.writeFileSync(fd, data); fs.fsyncSync(fd); } finally { fs.closeSync(fd); } };
+const write = (file, v) => { sure(file + ".tmp", JSON.stringify(v, null, 1)); fs.renameSync(file + ".tmp", file); };
+const sha = b => crypto.createHash("sha256").update(b).digest("hex");
 const npm = () => { try { execSync(NPM, { cwd: ROOT, stdio: "inherit", timeout: 600000 }); return true; } catch { return false; } };
 
 function putBack(rec, why) {
   say(`${why}: putting ${rec.from} back`);
   /* said in the record before a file is touched: cut off in here, the next start goes on with it, and the old program never marks the update as good */
   rec.failed = why; try { write(LAST, rec); } catch { /* tried again below */ }
-  const left = [];
+  /* a second try touches only what the first couldn't put back: the rest may have been mended by hand since */
+  const left = [], todo = Array.isArray(rec.left) ? new Set(rec.left) : null, due = n => !todo || todo.has(n), FEED = "data/livefeed.json";
   for (const n of [...(rec.changed ?? []), ...(rec.removed ?? [])]) {
-    if (rec.created?.includes(n)) continue;
+    if (rec.created?.includes(n) || !due(n)) continue;
+    const to = path.join(ROOT, n), want = rec.hashes?.[n];
+    try { if (want && sha(fs.readFileSync(to)) === want) continue; } catch { /* not there */ }
     try {
       const old = fs.readFileSync(path.join(rec.backup, n));
-      if (rec.hashes?.[n] && crypto.createHash("sha256").update(old).digest("hex") !== rec.hashes[n]) throw new Error("a damaged backup");
-      fs.mkdirSync(path.dirname(path.join(ROOT, n)), { recursive: true }); fs.writeFileSync(path.join(ROOT, n), old);
+      if (want && sha(old) !== want) throw new Error("a damaged backup");
+      fs.mkdirSync(path.dirname(to), { recursive: true }); sure(to, old);
     } catch { left.push(n); }
   }
-  for (const n of rec.created ?? []) try { fs.rmSync(path.join(ROOT, n), { force: true }); } catch { if (fs.existsSync(path.join(ROOT, n))) left.push(n); }
+  for (const n of rec.created ?? []) if (due(n)) try { fs.rmSync(path.join(ROOT, n), { force: true }); } catch { if (fs.existsSync(path.join(ROOT, n))) left.push(n); }
   /* the switches the same ask turned go back with the files */
-  if (typeof rec.feedWas === "string") try { fs.writeFileSync(path.join(ROOT, "data", "livefeed.json"), rec.feedWas); } catch { left.push("data/livefeed.json"); }
+  if (typeof rec.feedWas === "string" && due(FEED)) try { sure(path.join(ROOT, FEED), rec.feedWas); } catch { left.push(FEED); }
   if (rec.npm && !left.length && !npm()) left.push("the old packages (npm install failed)");
   rec.left = left;
   /* something couldn't be put back (a file held by another program): the next start tries again */

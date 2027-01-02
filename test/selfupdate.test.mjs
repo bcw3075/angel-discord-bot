@@ -34,7 +34,7 @@ function folder(more = {}) {
 }
 function angel(f, buf, o = {}) {
   const s = { busy: false, restarts: 0, held: false, urls: [], log: [], now: NOW }; const add = m => s.log.push(m);
-  s.up = new SelfUpdate({ root: f.root, log: { info: add, warn: add, error: add }, busy: () => s.busy, hold: v => { s.held = v; }, restart: () => { s.restarts++; }, now: () => s.now, trialMs: 0,
+  s.up = new SelfUpdate({ root: f.root, log: { info: add, warn: add, error: add }, busy: () => s.busy, hold: v => { s.held = v; }, restart: () => { s.restarts++; }, now: () => s.now, clock: () => s.now, trialMs: 0,
     fetchImpl: async (u, opt) => { s.urls.push(u); s.opt = opt; await o.during?.(s); if (o.fetch) return o.fetch(); return new Response(buf); }, ...o.make });
   return s;
 }
@@ -119,6 +119,20 @@ test("up-20: after a way back that isn't finished the old program doesn't call t
     assert.match(answer(f).text, /isn't put back yet/); assert.deepEqual(f.json("updates/last.json"), rec); assert.deepEqual(f.all(), before); assert.equal(s.restarts, 0);
   }
 });
+test("up-20: switches wait for a trial to end and are refused while a way back is open; a record that can't be read is no go", async () => {
+  const f = folder(), s = angel(f, null, { make: { trialMs: 60000 } }); f.put("updates/last.json", JSON.stringify({ id: "q", from: "1", to: "2" }));
+  f.ask({ id: "s", at: at(), hearing: true }); await s.up.look(); assert.equal(answer(f).state, "waiting"); assert.match(answer(f).text, /on trial/); assert.equal(f.get("data/livefeed.json"), FEED); assert.ok(f.get("updates/ask.json"));
+  s.up.confirm(); s.now += 60000; s.up.confirm(); await s.up.look(); assert.equal(answer(f).state, "done"); assert.equal(f.json("data/livefeed.json").on, true);
+  const g = folder(), t = angel(g, null); g.put("updates/last.json", JSON.stringify({ id: "q", from: "1", to: "2", failed: "x" })); g.ask({ id: "s", at: at(), hearing: true }); await t.up.look(); assert.equal(answer(g).state, "failed"); assert.equal(g.get("data/livefeed.json"), FEED);
+  const z = release("0.3.0"), h = folder(), before = h.all(), u = angel(h, z), real = fs.readFileSync; h.put("updates/last.json", JSON.stringify({ id: "q", from: "1", to: "2" })); h.ask({ id: "s", at: at(), sha256: sha(z) });
+  fs.readFileSync = (p, ...a) => { if (String(p).endsWith("last.json")) throw Object.assign(new Error("x"), { code: "EBUSY" }); return real(p, ...a); };
+  try { await u.up.look(); u.up.confirm(); } finally { fs.readFileSync = real; }
+  assert.deepEqual(h.all(), before); assert.ok(!h.json("updates/last.json").confirmed); u.up.confirm(); assert.ok(h.json("updates/last.json").confirmed);
+});
+test("up-21: setting the computer's clock back doesn't lengthen the trial", () => {
+  const f = folder(); f.put("updates/last.json", JSON.stringify({ id: "q", from: "1", to: "2" })); let c = 0; const s = angel(f, null, { make: { trialMs: 60000, clock: () => c } });
+  s.up.confirm(); s.now -= 3600000; c = 60000; s.up.confirm(); assert.ok(f.json("updates/last.json").confirmed);
+});
 test("up-21: good only after a minute logged in, counted again after a lost login", () => {
   const f = folder(); f.put("updates/last.json", JSON.stringify({ id: "q", from: "1", to: "2" })); let on = true; const s = angel(f, null, { make: { trialMs: 60000, ready: () => on } }), good = () => !!f.json("updates/last.json").confirmed;
   s.up.confirm(); s.now += 59000; s.up.confirm(); assert.equal(good(), false); on = false; s.up.confirm(); on = true; s.now += 2000; s.up.confirm(); assert.equal(good(), false); s.now += 60000; s.up.confirm(); assert.equal(good(), true);
@@ -169,6 +183,11 @@ test("up-21: a program that logs in and falls over is put back; one that is logg
 test("up-22: a damaged backup isn't put back as if it were good; cut off on the way back, the next start goes on", async () => {
   const { f } = await updated("process.exit(6);", { dep: "2", more: { "npm-fail.txt": "" } }), b = path.join(f.json("updates/last.json").backup, "src/app.mjs"), good = fs.readFileSync(b); fs.writeFileSync(b, "");
   assert.equal(start(f).code, 6); assert.equal(answer(f).state, "failed"); assert.ok(f.json("updates/last.json").failed); fs.writeFileSync(b, good); assert.equal(start(f).code, 5); assert.equal(answer(f).state, "rolled back");
+  /* a second try touches only what is left: a hand-mended file and a later switch stay; the same file mended by hand counts as back */
+  const h = (await updated("process.exit(6);", { dep: "2", more: { "npm-fail.txt": "" } })).f, c = path.join(h.json("updates/last.json").backup, "src/app.mjs"), was = fs.readFileSync(c, "utf8"); fs.writeFileSync(c, "");
+  h.put("updates/last.json", JSON.stringify({ ...h.json("updates/last.json"), feedWas: FEED })); start(h); assert.deepEqual(h.json("updates/last.json").left, ["src/app.mjs"]);
+  h.put("package.json", "mended"); h.put("data/livefeed.json", "later"); start(h); assert.equal(h.get("package.json"), "mended"); assert.equal(h.get("data/livefeed.json"), "later"); assert.equal(answer(h).state, "failed");
+  h.put("src/app.mjs", was); start(h); assert.equal(answer(h).state, "rolled back");
   /* the record says so before a file is touched: npm, which runs in the middle, sees it */
   const g = await updated("process.exit(6);", { dep: "2", more: { "npm.cjs": "const fs = require('fs'), r = JSON.parse(fs.readFileSync('updates/last.json')); fs.appendFileSync('seen.txt', String(!!r.failed) + ' '); process.exit(r.failed ? 0 : 1);" } });
   assert.equal(start(g.f).code, 5); assert.equal(g.f.get("seen.txt"), "false true ");

@@ -42,13 +42,13 @@ Angel puts in her own updates: a Claude chat leaves one small file in her folder
 - (up-16) {unit} what can't be put back is said and tried again (`test/selfupdate.test.mjs`).
 - (up-17) {unit} no record or a broken one: she just starts (`test/selfupdate.test.mjs`).
 - (up-18) {unit} no `/angel join` between the files and the restart (`test/bot.test.mjs`).
-- (up-20) {unit} after a way back that isn't finished the old program doesn't call the update good, and no other goes in (`test/selfupdate.test.mjs`).
+- (up-20) {unit} after a way back that isn't finished the old program doesn't call the update good, and no other goes in, not even a switch; the next try leaves alone what is back already (`test/selfupdate.test.mjs`).
 - (up-21) {unit} a program that falls over right after its login is put back (`test/selfupdate.test.mjs`).
 - (up-22) {unit} a file that can't be read, and a damaged backup, stop it instead of being taken as new or good (`test/selfupdate.test.mjs`).
 - (up-19) {live} the owner's PC, nobody in voice: one real update, one release that can't start put back by itself, one switch.
 
 ## Traps
-- What the way back doesn't cover: a fault that shows only after the first minute (in `/angel join`, say), a program that spins without a pause at its start, and `updates/last.json` itself damaged or not writable. Then the files go back by hand from `updates/backup/`.
+- What the way back doesn't cover: a fault that shows only after the first minute (in `/angel join`, say), a program that spins without a pause at its start, and `updates/last.json` itself damaged or not writable. Then the files go back by hand from `updates/backup/`, and `updates/last.json` is deleted with them: while it says `failed`, each start tries again what is on its `left` list and no other ask is taken, a switch included.
 - An npm install that takes over ten minutes is given up, but on Windows it may run on beside the next one.
 - raw.githubusercontent.com can show the old zip for about five minutes after a push: the ask then fails on its hash; ask again with a new id.
 - Cutting the internet for three starts in a row right after an update also puts the old files back. That is the safe side.

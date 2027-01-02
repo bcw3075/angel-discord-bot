@@ -20,6 +20,9 @@ const LOOK_MS = 15000, TRIAL_MS = 60000, MAX_AGE_MS = 30 * 60000, AHEAD_MS = 5 *
 const MAY = /^(src\/(?!main\.mjs$).+|examples\/.+|package\.json|package-lock\.json|README\.md)$/i;
 const hash = b => crypto.createHash("sha256").update(b).digest("hex");
 const readJson = file => { try { return JSON.parse(fs.readFileSync(file, "utf8")); } catch { return null; } };
+/* the launcher's record: null only when there is none (or it is nonsense); one that can't be read just now is no "none" */
+const readRecord = file => { let t; try { t = fs.readFileSync(file, "utf8"); } catch (e) { if (e.code === "ENOENT") return null; throw new Error(`updates/last.json can't be read (${e.code ?? "error"})`); } try { return JSON.parse(t); } catch { return null; } };
+const openRecord = r => (!r || r.confirmed || r.rolledBack ? "" : r.failed || r.writing ? "failed" : "trial");
 /* on the disk before it counts: what the launcher needs after a power cut */
 const writeSure = (file, data) => { fs.mkdirSync(path.dirname(file), { recursive: true }); const fd = fs.openSync(file, "w"); try { fs.writeFileSync(fd, data); fs.fsyncSync(fd); } finally { fs.closeSync(fd); } };
 const writeWhole = (file, text) => { writeSure(file + ".tmp", text); fs.renameSync(file + ".tmp", file); };
@@ -57,8 +60,8 @@ export function packagesOf(text) {
 
 export class SelfUpdate {
   /* busy(): in a voice channel or joining one. hold(true): no new session may start. ready(): logged in. restart(): ends the program; its Start window starts it again. */
-  constructor({ root = ROOT, log, busy, hold = () => {}, ready = () => true, restart, fetchImpl = fetch, now = Date.now, lookMs = LOOK_MS, trialMs = TRIAL_MS }) {
-    Object.assign(this, { root, log, busy, hold, ready, restart, fetchImpl, now, lookMs, trialMs }); this.since = null;
+  constructor({ root = ROOT, log, busy, hold = () => {}, ready = () => true, restart, fetchImpl = fetch, now = Date.now, clock = () => performance.now(), lookMs = LOOK_MS, trialMs = TRIAL_MS }) {
+    Object.assign(this, { root, log, busy, hold, ready, restart, fetchImpl, now, clock, lookMs, trialMs }); this.since = null;
     this.dir = path.join(root, "updates"); this.askFile = path.join(this.dir, "ask.json"); this.answerFile = path.join(this.dir, "answer.json"); this.lastFile = path.join(this.dir, "last.json");
     this.feedFile = path.join(root, "data", "livefeed.json"); this.looking = null; this.timers = []; this.stopped = false;
   }
@@ -82,10 +85,10 @@ export class SelfUpdate {
   confirm() {
     if (this.confirmed) return;
     if (!this.ready()) { this.since = null; return; }
-    if (this.since === null) { this.since = this.now(); process.emit("angel-logged-in"); }
-    if (this.now() - this.since < this.trialMs) return;
+    if (this.since === null) { this.since = this.clock(); process.emit("angel-logged-in"); }
+    if (this.clock() - this.since < this.trialMs) return;
+    let rec; try { rec = readRecord(this.lastFile); } catch { return; }
     this.confirmed = true;
-    const rec = readJson(this.lastFile);
     /* failed or half written: the old program is running, and the launcher isn't done putting it back */
     if (!rec || rec.confirmed || rec.rolledBack || rec.failed || rec.writing) return;
     try { writeWhole(this.lastFile, JSON.stringify({ ...rec, confirmed: new Date(this.now()).toISOString() }, null, 1)); }
@@ -112,6 +115,10 @@ export class SelfUpdate {
     if (age > MAX_AGE_MS) return end("expired", "Nothing was changed: the ask is more than 30 minutes old.");
     if (age < -AHEAD_MS) return end("refused", "Nothing was changed: the ask's time is in the future.");
     if (this.busy()) { if (last?.id !== id) this.answer(id, "waiting", "I'm in a voice channel. I'll do it when I've left, if that is within 30 minutes of the ask."); return; }
+    /* until the last update is good or wholly put back nothing else goes in: its way back would undo the switches too */
+    const open = openRecord(readRecord(this.lastFile));
+    if (open === "failed") return end("failed", "The last update isn't put back yet; my next start goes on with that. Nothing of this one is in.");
+    if (open) { if (last?.id !== id) this.answer(id, "waiting", "The last update is still on trial. I'll do it when that one has run for a minute, if that is within 30 minutes of the ask."); return; }
     this.answer(id, "working", "On it.");
     try {
       const release = ask.sha256 ? releaseFiles(await this.download(ask.sha256)) : null;
@@ -158,9 +165,9 @@ export class SelfUpdate {
   /* writes the release over the old files; all of it or nothing. No await in here: nothing else of Angel runs meanwhile */
   install(ask, { version, files, launcher }, feedWas) {
     const at = n => path.join(this.root, n), now = n => { try { return fs.readFileSync(at(n)); } catch (e) { if (e.code === "ENOENT" || e.code === "ENOTDIR") return null; throw new Error(`${n} can't be read (${e.code ?? "error"})`); } };
-    const prev = readJson(this.lastFile);
-    /* its backup is the only way back: nothing may be written over it */
-    if (prev && !prev.confirmed && !prev.rolledBack) throw new Error(prev.failed || prev.writing ? "the last update isn't put back yet; my next start goes on with that" : "the last update is still on trial");
+    const prev = readRecord(this.lastFile);
+    /* its backup is the only way back: nothing may be written over it (one() looked too, before the download) */
+    if (openRecord(prev)) throw new Error("the last update isn't finished yet");
     const from = readJson(at("package.json"))?.version ?? "unknown", changed = files.filter(f => !now(f.name)?.equals(f.data)), names = new Set(files.map(f => f.name.toLowerCase()));
     /* what the last update brought and this release no longer has */
     const had = (prev?.rolledBack ? prev.filesWas : prev?.files) ?? [], removed = had.filter(n => typeof n === "string" && MAY.test(n) && !n.split(/[\\/]/).includes("..") && !names.has(n.toLowerCase()) && now(n));
