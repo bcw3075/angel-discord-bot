@@ -17,8 +17,10 @@ Somebody says her name and two or three seconds later her answer is on the page:
 - Its own limit (`quickMaxDollars`, $3 a session), and a dollar kept free under the session's cap, since past that cap she stops listening too. Past either, lines go to the chat unmarked.
 
 ## How it works
-- `gather` calls back at each pause; `VoiceLink` emits "lull"; `Session.onLull` decodes the piece so far with a decoder of its own, transcribes it, and if it is for her (`Quick.wants`: her name, or the one she answered in the last 20 s) begins the answer. At most 4 such hearings a piece, none past 15 s, none for an account people share.
-- When the piece ends with the same number of packets, `hearOnly` takes those words and that answer: nothing is heard or paid twice. Otherwise both are thrown away and the whole piece gets its own.
+- `gather` calls back at each pause; `VoiceLink` emits "lull"; `Session.onLull` decodes the piece so far with a decoder of its own, transcribes it, and if it is for her (`Quick.wants`: her name, or the one she answered in the last 20 s) begins the answer. At most 4 such hearings a piece, three at once, none past 15 s, none for an account people share; decoded one after another with a short gap, so people pausing together don't hold up the others' sound.
+- When the piece ends with the same number of packets, `hearOnly` takes those words and that answer: nothing is heard or paid twice. Otherwise both are thrown away and the whole piece gets its own. A side hearing that takes over 4 s gets a second one beside it: the first to bring words is used and only that one may begin an answer; nothing is bought then for a session that ended, somebody who opted out, or past a cap.
+- One speaker's lines are written in the order said: each waits for the one before, a piece that came to nothing included. "Angel, stop" doesn't wait. At the session's end, lines already heard are written whatever they wait for.
+- A speech cut at 30 s whose cut part called the chat is the chat's to its end (`cutTalk`).
 - Her reply is posted in the session's thread in Discord, and the bridge can also write it on the owner's live journal (its `tableShow`).
 - The line goes to the bridge marked `quick`; her reply goes with `re` (the line's number) and `handed` when the chat must act. `[not me]` sends `skip`. When nothing comes back the bridge wakes the chat for the line after 5 s by itself, so a failure here is never silence.
 - The log says how long each took from the last word, and a line of totals at the end.
@@ -45,7 +47,16 @@ Somebody says her name and two or three seconds later her answer is on the page:
 - (qk-19) {unit} quiet pieces count as tries; three side hearings at once (`test/quick.test.mjs`).
 - (qk-20) {unit} opting out in the middle starts no answer (`test/quick.test.mjs`).
 - (qk-21) {unit} calls at once stay inside the limit (`test/quick.test.mjs`).
-- (qk-22) {live} a practice at a real table: the time from the last word to the page, whether pauses are caught with real microphones, and whether she hands over what she should.
+- (qk-22) {unit} a hanging side hearing: nothing heard is lost, one answer (`test/quick.test.mjs`).
+- (qk-23) {unit} nothing bought after leave, opt-out or the cap (`test/quick.test.mjs`).
+- (qk-24) {unit} a failed or short piece keeps the order (`test/quick.test.mjs`).
+- (qk-25) {unit} heard lines kept at the end (`test/quick.test.mjs`).
+- (qk-26) {unit} a stop behind a slow piece (`test/quick.test.mjs`).
+- (qk-27) {unit} going on without her name counts from when they spoke (`test/quick.test.mjs`).
+- (qk-28) {unit} a long speech has one answerer (`test/quick.test.mjs`).
+- (qk-29) {unit} decoding leaves room for the others' sound (`test/quick.test.mjs`).
+- (qk-30) {unit} late costs booked at a shutdown (`test/bot.test.mjs`).
+- (qk-31) {live} a practice at a real table: the time from the last word to the page, whether pauses are caught with real microphones, and whether she hands over what she should.
 
 ## Traps
 - A table told she won't answer (`answers: false`) never gets quick answers, whatever data/livefeed.json says.
@@ -54,5 +65,6 @@ Somebody says her name and two or three seconds later her answer is on the page:
 ## Open items
 - A reply Discord refuses to post is only logged; the bridge still counts the line as answered (the owner's live journal shows it all the same).
 - Words still being transcribed when the session ends, or said in its last second, are lost, as before quick answers.
+- The first half of a speech over 30 s calls the chat before the speaker is done; the chat should wait for the rest.
 - An open microphone that never pauses gives no lull: the answer then begins at the piece's end, about a second later.
 - With nobody listening in the chat, a handed-over question gets only "on it".

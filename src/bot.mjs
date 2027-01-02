@@ -83,6 +83,7 @@ export class AngelBot {
     /* each game's live names still being cleared from an earlier session: a new session for that game waits for it, so
        the old clear can't wipe the new names, and shutting down waits a little for them (review 15) */
     this.feedEnds = new Map();
+    this.lateCosts = new Map(); /* an ended session's paid calls still out → books what has come in so far */
     this.liveFeedFor = liveFeedFor; /* the tests put their own here */
     Object.assign(this, { cfg, log, services, dataDir, speakersFile, tablesDir, VoiceLinkClass });
     this.warnedTables = new Set();
@@ -781,7 +782,9 @@ export class AngelBot {
     this.bookLive();
     /* a check, an answer or a transcription still running when it ended can add a few cents afterwards: book those
        too (code review CR-8: every paid call, not only the answer), and never let a failure there go unhandled */
-    live.session.settled().then(() => this.addSpend(live.session.spent() - s.dollars)).catch(e => this.log.warn(`couldn't book the session's late costs: ${e.message}`));
+    let booked = s.dollars; const late = () => { const d = live.session.spentNow() - booked; if (d > 0) { booked += d; this.addSpend(d); } };
+    const ending = live.session.settled().then(late).catch(e => this.log.warn(`couldn't book the session's late costs: ${e.message}`)).finally(() => this.lateCosts.delete(ending));
+    this.lateCosts.set(ending, late);
     this.log.info(`session ended (${why}): ${JSON.stringify(s)}`);
     /* the cost is posted only on the owner's own server (or where table.json says "costs": "channel"); anywhere else
        the table sees the summary without it and the owner gets the cost by direct message (Rhea, 2026-11-28: "When
@@ -903,7 +906,9 @@ export class AngelBot {
     this.modelWatch?.stop();
     await this.endAll("Angel is shutting down");
     /* the site told the sessions ended, within the 4 s Windows gives (it clears them itself after 30 minutes anyway) */
-    if (this.feedEnds.size) await Promise.race([Promise.allSettled([...this.feedEnds.values()]), new Promise(r => setTimeout(r, Math.max(0, deadline - Date.now())).unref?.())]);
+    const last = [...this.feedEnds.values(), ...this.lateCosts.keys()];
+    if (last.length) await Promise.race([Promise.allSettled(last), new Promise(r => setTimeout(r, Math.max(0, deadline - Date.now())).unref?.())]);
+    for (const book of this.lateCosts.values()) { try { book(); } catch { /* the rest is lost with the program */ } }
     this.client?.destroy();
   }
 }

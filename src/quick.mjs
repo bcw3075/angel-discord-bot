@@ -70,8 +70,9 @@ export async function quickAnswer({ claude, model, lines, last }) {
   /* refused or cut off: what there is of it isn't said */
   return { raw: m.stop_reason === "end_turn" ? (m.content ?? []).filter(b => b.type === "text").map(b => b.text).join("") : "", dollars };
 }
-/* a call that failed may still be billed: counted at about its most */
-const QUICK_MS = 4500, FOLLOW_MS = 20000, LOST_DOLLARS = 0.01;
+/* the most one call may cost (its 1,000 tokens out at the dearest and a long talk in): kept free for each before it is
+   made, and what a failed one counts for, since it may still be billed */
+const QUICK_MS = 4500, FOLLOW_MS = 20000, MOST_DOLLARS = 0.03;
 
 /* The quick answers of one session: which lines get one, one answer each, and what they cost. */
 export class Quick {
@@ -83,29 +84,29 @@ export class Quick {
     this.times = []; this.running = new Set(); /* calls not back yet: paid for even when the session is over */
   }
   on() {
-    /* a call still out counts as a cent, so several at once can't run past the limit together */
-    if (this.spent + this.running.size * 0.01 < this.maxDollars) return true;
-    if (this.spent < this.maxDollars) return false;
+    /* each call still out, and the one asked about, counts as its most: several at once can't run past the limit together */
+    if (this.spent + (this.running.size + 1) * MOST_DOLLARS <= this.maxDollars) return true;
+    if (this.running.size) return false;
     if (!this.over) { this.over = true; this.log?.warn?.(`quick answers stop here: $${this.spent.toFixed(2)} spent; the chat takes every line`); }
     return false;
   }
-  /* her name, or the one she just answered talking on */
-  wants(userId, text) { return this.on() && (callsHer(text) || this.now() - (this.lastTo.get(userId) ?? -Infinity) < FOLLOW_MS); }
+  /* her name, or the one she just answered talking on: by when they began to speak, not by when the words came back */
+  wants(userId, text, at = this.now()) { return this.on() && (callsHer(text) || at - (this.lastTo.get(userId) ?? -Infinity) < FOLLOW_MS); }
   /* an answer on its way: a promise of readQuick's result, never failing */
-  begin({ userId, who, text, lines }) {
-    if (!this.wants(userId, text)) return null;
+  begin({ userId, who, text, at, lines }) {
+    if (!this.wants(userId, text, at)) return null;
     const last = `${who.role === "GM" ? "GM " : ""}${who.name}: ${text}${callsHer(text) ? "" : "\n(Your name wasn't said. They spoke with you a moment ago; if this isn't plainly meant for you, write [not me].)"}`;
     const said = (lines ?? []).map(l => `${l.kind === "angel" ? "Angel (you)" : `${l.role === "GM" ? "GM " : ""}${l.speaker}`}: ${l.text}`).join("\n");
     const reply = { text, done: null };
     reply.done = Promise.resolve().then(() => this.ask({ lines: said, last })).then(({ raw, dollars }) => { this.spent += dollars ?? 0; return readQuick(raw); })
-      .catch(e => { this.spent += e?.dollars ?? LOST_DOLLARS; this.count.failed++; this.log?.warn?.(`no quick answer: ${e.message}`); return null; })
+      .catch(e => { this.spent += e?.dollars ?? MOST_DOLLARS; this.count.failed++; this.log?.warn?.(`no quick answer: ${e.message}`); return null; })
       .finally(() => this.running.delete(reply.done));
     this.running.add(reply.done);
     return reply;
   }
   /* the line is whole: the answer begun early for exactly these words, or one begun now; null when it isn't for her */
-  take({ userId, who, text, early, lines }) {
-    const r = early?.text === text ? early : this.begin({ userId, who, text, lines: lines() });
+  take({ userId, who, text, at, early, lines }) {
+    const r = early?.text === text ? early : this.begin({ userId, who, text, at, lines: lines() });
     return r?.done.then(v => { if (v?.notMe) this.count.notMe++; return v; }) ?? null;
   }
   /* what was spent since this was last asked, for the session's own count */

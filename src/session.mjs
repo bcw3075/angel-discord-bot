@@ -11,6 +11,7 @@ import { mentionsAngel, isStopRequest, isBareStop, afterStop, parseHold } from "
 import { Floor } from "./floor.mjs";
 import { typedAnswer, shortQuestion } from "./answer.mjs";
 import { speakable, SentenceCutter } from "./speech.mjs";
+import { callsHer } from "./quick.mjs";
 
 /* does `heard` look like her own words coming back? most of its words are in what she just said */
 /* when the check gave no reaction of its own (a typed question, a failed check) */
@@ -76,6 +77,9 @@ export class Session {
     this.capped = false;
     this.ended = false;
     this.sideNow = 0;
+    this.sideTurn = Promise.resolve(); /* side hearings are decoded one after another, with the others' sound let in between */
+    this.toWrite = new Set();   /* lines heard and waiting for an earlier one of the same speaker: written down at the end whatever comes */
+    this.cutTalk = new Map();   /* userId → when a piece cut at its longest ended, if what was said in it called the chat */
     this.quickWork = new Set(); /* with quick answers on: pieces and side hearings not back yet, for the costs at the end */
     this.transcribing = new Set(); /* pieces that have ended and are being transcribed: { at, done } (her "I'm ready" waits for them) */
     this.lastStopAt = -Infinity; /* when the last "stop" was said: a question said before it is dropped or not spoken */
@@ -204,8 +208,11 @@ export class Session {
       await Promise.allSettled([this.answering, ...[...this.heardOrder.values()], ...[...this.transcribing].map(t => t.done), ...this.probing, ...this.quickWork, ...(this.quick?.running ?? [])]);
       if (!this.heardOrder.size && !this.transcribing.size && !this.probing.size && !this.quickWork.size && !this.quick?.running.size) break;
     }
-    if (this.quick) this.costs.claude += this.quick.newCost();
+    this.spentNow();
   }
+
+  /* what has been spent, with the quick answers that came back since anyone last asked */
+  spentNow() { if (this.quick) this.costs.claude += this.quick.newCost(); return this.spent(); }
 
   /* Past a cap Angel stops paying for anything and says so once; typed questions get a reply saying so. */
   overCap() {
@@ -488,7 +495,7 @@ export class Session {
     /* with quick answers on, one speaker's lines are taken in the order they were said, a slow transcription or not */
     let taken = () => {}; const before = this.quick ? this.heardOrder.get(userId) : null;
     if (this.quick) { const mine = new Promise(r => { taken = r; }); this.heardOrder.set(userId, mine); mine.then(() => { if (this.heardOrder.get(userId) === mine) this.heardOrder.delete(userId); }); }
-    try { return await this.hearOnlyInTurn({ userId, packets, startedAt, final, before, taken }); } finally { taken(); }
+    try { return await this.hearOnlyInTurn({ userId, packets, startedAt, final, before, taken }); } finally { Promise.resolve(before).then(taken); /* a piece that came to nothing still waits for the one before it */ }
   }
   async hearOnlyInTurn({ userId, packets, startedAt, final, before, taken }) {
     const piece = this.toWav(userId, packets);
@@ -499,7 +506,7 @@ export class Session {
     const speaking = this.speakerOf(userId)?.name;
     if (speaking && speaking !== "Someone") this.names.add(speaking);
     const share = this.shared.get(userId);
-    const hearing = share ? this.transcribe(piece.wav, { names: [...this.names], diarize: true }) : this.hearWithSide(side, piece.wav);
+    const hearing = share ? this.transcribe(piece.wav, { names: [...this.names], diarize: true }) : this.hearWithSide(userId, side, piece.wav, piece.durationMs / 1000);
     if (share) {
       /* the account's pieces are named in the order they were said, so who spoke last is never taken backwards */
       const turn = share.order.then(async () => {
@@ -514,19 +521,24 @@ export class Session {
       share.order = turn.catch(() => {});
       return turn;
     }
-    const { heard, counted } = await hearing;
-    if (!counted) this.costs.stt += this.sttCost(heard.seconds || piece.durationMs / 1000);
-    await before;
+    const heard = await hearing, end = startedAt + piece.durationMs;
     if (!heard.text || this.ended) return;
+    /* with quick answers on, nothing more is taken from somebody who opted out meanwhile */
+    if (this.quick && !this.listensTo(userId)) return;
     const who = this.speakerOf(userId);
-    const end = startedAt + piece.durationMs;
+    /* a stop counts the moment its words are back, never behind a slow earlier piece */
     const stop = !!this.quick && this.isStop(heard.text, startedAt, end);
     if (stop) { this.stop(startedAt); this.log.info(`${who.name} said stop: she stops`); }
+    let line; const write = mark => { this.toWrite.delete(write); line = this.transcript.add({ at: startedAt, end, userId, speaker: who.name, role: who.role, text: heard.text, kind: "voice", mark }); this.hearing.line(); };
+    write.at = startedAt; this.toWrite.add(write);
+    await before;
+    if (this.ended) return; /* end() wrote it down */
     /* cut at 30 s with more to come: never answered from here, so a long question isn't answered in the middle. A name in
-       it calls the chat, which gets the rest as well. Nor for anyone who has just opted out */
-    const reply = this.quick && !stop && final !== false && this.listensTo(userId) && !this.nearCap() ? this.quick.take({ userId, who, text: heard.text, early: side?.reply ?? null, lines: () => this.transcript.recent(6, this.now()).slice(-30) }) : null;
-    const line = this.transcript.add({ at: startedAt, end, userId, speaker: who.name, role: who.role, text: heard.text, kind: "voice", mark: reply ? { quick: true } : null });
-    this.hearing.line();
+       it calls the chat, which then has the rest of that speech too. Nor for anyone who has just opted out */
+    const cut = this.cutTalk.get(userId), goesOn = cut != null && startedAt - cut < 1500; this.cutTalk.delete(userId);
+    if (final === false && (goesOn || callsHer(heard.text))) this.cutTalk.set(userId, end);
+    const reply = this.quick && !stop && final !== false && !goesOn && this.listensTo(userId) && !this.nearCap() ? this.quick.take({ userId, who, text: heard.text, at: startedAt, early: side?.reply ?? null, lines: () => this.transcript.recent(6, this.now()).slice(-30) }) : null;
+    write(reply ? { quick: true } : null);
     taken();
     if (reply && line) await this.sayQuick(line, reply, end);
   }
@@ -534,7 +546,7 @@ export class Session {
   listensTo(userId) { try { return !this.voice.shouldListen || this.voice.shouldListen(userId) !== false; } catch { return true; } }
 
   /* the quick answers keep a dollar free under the session's cap: past the cap she stops listening too */
-  nearCap() { this.costs.claude += this.quick.newCost(); return this.overCap() || this.spent() >= this.cfg.maxSessionDollars - 1; }
+  nearCap() { this.spentNow(); return this.overCap() || this.spent() >= this.cfg.maxSessionDollars - 1; }
 
   /* A speaker paused, but not yet long enough to end the piece: what they said so far is transcribed on the side, with
      a decoder of its own (the speaker's decoder must see each packet once), and if it is for her the answer is begun.
@@ -544,17 +556,21 @@ export class Session {
     const last = this.side.get(userId), tries = last?.startedAt === startedAt ? last.tries + 1 : 1;
     if (tries > SIDE_TRIES || this.sideNow >= SIDE_AT_ONCE || this.nearCap()) return;
     /* counted before it is decoded: a piece too quiet to hear is tried four times too, not at every pause */
-    const side = { startedAt, count: packets.length, tries, reply: null, hearing: null };
+    const side = { startedAt, count: packets.length, tries, reply: null, hearing: null, over: false };
     this.side.set(userId, side);
-    const d = this.newDecoder();
-    let piece;
-    try { piece = packetsToWav(d, packets, this.cfg); } catch { return; } finally { try { d.delete(); } catch { /* gone anyway */ } }
-    if (!piece.wav) return;
     this.sideNow++;
-    side.hearing = this.stt(piece.wav, { names: [...this.names] }).then(heard => {
-      this.costs.stt += this.sttCost(heard.seconds || piece.durationMs / 1000);
-      if (heard.text && !this.ended && this.side.get(userId) === side && this.listensTo(userId) && !this.nearCap()) side.reply = this.quick.begin({ userId, who: this.speakerOf(userId), text: heard.text, lines: this.transcript.recent(6, this.now()).slice(-30) });
-      return heard;
+    /* several people pausing at once: one is decoded at a time, and what the others are saying is taken in between */
+    const turn = this.sideTurn; this.sideTurn = turn.then(() => new Promise(r => setTimeout(r, 5)));
+    side.hearing = turn.then(() => {
+      if (this.ended || side.over || this.side.get(userId) !== side) return null;
+      const d = this.newDecoder(); let piece;
+      try { piece = packetsToWav(d, packets, this.cfg); } finally { try { d.delete(); } catch { /* gone anyway */ } }
+      if (!piece.wav) return null;
+      return this.stt(piece.wav, { names: [...this.names] }).then(heard => {
+        this.costs.stt += this.sttCost(heard.seconds || piece.durationMs / 1000);
+        if (heard.text && !side.over && !this.ended && this.side.get(userId) === side && this.listensTo(userId) && !this.nearCap() && !this.isStop(heard.text, startedAt)) side.reply = this.quick.begin({ userId, who: this.speakerOf(userId), text: heard.text, at: startedAt, lines: this.transcript.recent(6, this.now()).slice(-30) });
+        return heard;
+      });
     }).finally(() => { this.sideNow--; });
     this.tracked(side.hearing).catch(() => {}); /* the piece itself is then transcribed as usual */
   }
@@ -568,18 +584,30 @@ export class Session {
     return side;
   }
 
-  async hearWithSide(side, wav) {
-    /* a side hearing that hangs is given up on soon, and the piece is transcribed as usual */
-    if (side?.hearing) {
-      let t; const late = new Promise((_, no) => { t = setTimeout(() => no(new Error("late")), SIDE_WAIT_MS); t.unref?.(); });
-      try { return { heard: await Promise.race([side.hearing, late]), counted: true }; } catch { side.reply = null; /* asked again below */ } finally { clearTimeout(t); }
-    }
-    return { heard: await this.transcribe(wav, { names: [...this.names] }), counted: false };
+  /* The words of a whole piece: what the side hearing of it found, or a transcription of its own when there is none. One
+     that hangs gets company after SIDE_WAIT_MS, and whichever brings words first is used; the other starts nothing. */
+  async hearWithSide(userId, side, wav, seconds) {
+    const whole = async () => {
+      const heard = await this.transcribe(wav, { names: [...this.names] });
+      this.costs.stt += this.sttCost(heard.seconds || seconds);
+      return heard;
+    };
+    if (!side?.hearing) return whole();
+    const words = p => p.then(h => { if (!h?.text) throw new Error("no words"); return h; });
+    let t; const late = new Promise(r => { t = setTimeout(() => r("late"), SIDE_WAIT_MS); t.unref?.(); });
+    const first = await Promise.race([side.hearing.catch(() => null), late]); clearTimeout(t);
+    if (first && first !== "late") return first;
+    /* looked at again: four seconds may have passed */
+    if (this.ended || !this.listensTo(userId) || this.overCap()) { side.over = true; return first === "late" && !this.ended && this.listensTo(userId) ? await side.hearing.catch(() => null) ?? { text: "" } : { text: "" }; }
+    if (first !== "late") return whole();
+    const own = whole();
+    try { return await Promise.any([words(side.hearing), words(own).then(h => { side.over = true; side.reply = null; return h; })]); }
+    catch { return own; } /* neither has words: what the piece's own says, its failure too */
   }
 
   async sayQuick(line, reply, end) {
     const r = await reply;
-    this.costs.claude += this.quick.newCost();
+    this.spentNow();
     if (this.ended || !r) return; /* no answer: the bridge wakes the chat for the line by itself */
     if (r.notMe) { this.quick.settle(line); return; }
     this.transcript.add({ at: this.now(), speaker: "Angel", role: "angel", text: r.text, kind: "angel", typed: true, mark: { re: line, handed: r.handed } });
@@ -1656,7 +1684,8 @@ export class Session {
   end() {
     if (this.ended) return this.status();
     this.ended = true;
-    if (this.quick) this.costs.claude += this.quick.newCost(); /* an answer thrown away was paid for too */
+    this.spentNow(); /* an answer thrown away was paid for too */
+    for (const write of [...this.toWrite].sort((a, b) => a.at - b.at)) write(null);
     this.replyTo = null;
     this.watch?.poke("end");
     this.lastArrived.clear();
