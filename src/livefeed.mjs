@@ -93,9 +93,12 @@ export class LiveFeed {
     if (this.ended) return; this.ended = true; const until = Date.now() + END_MS;
     if (this.timer) { this.clearTimer(this.timer); this.timer = null; }
     await this.sending; let why = null, tries = 0;
+    this.batch = MAX_BATCH;
     for (;;) {
-      const part = this.waiting.slice(0, MAX_BATCH), last = part.length === this.waiting.length; why = await this.post(part, last);
-      if (!why) { this.waiting = this.waiting.slice(part.length); this.sent += part.length; if (last) break; continue; }
+      const part = this.waiting.slice(0, this.batch), last = part.length === this.waiting.length; why = await this.post(part, last);
+      if (!why) { this.waiting = this.waiting.slice(part.length); this.sent += part.length; if (last) break; this.batch = MAX_BATCH; continue; }
+      /* as in run(): the one line the bridge can't take is found and left out, and the end still goes */
+      if (why === BAD && part.length && Date.now() < until) { if (part.length > 1) this.batch = Math.ceil(part.length / 2); else { this.waiting = this.waiting.slice(1); this.dropped++; this.batch = MAX_BATCH; } continue; }
       if (++tries > 3 || Date.now() > until) break;
       await new Promise(r => this.setTimer(r, this.waits[0]));
     }

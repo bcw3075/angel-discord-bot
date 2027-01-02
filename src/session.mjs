@@ -75,6 +75,7 @@ export class Session {
     this.open = new Map();
     this.capped = false;
     this.ended = false;
+    this.quickWork = new Set(); /* with quick answers on: pieces and side hearings not back yet, for the costs at the end */
     this.transcribing = new Set(); /* pieces that have ended and are being transcribed: { at, done } (her "I'm ready" waits for them) */
     this.lastStopAt = -Infinity; /* when the last "stop" was said: a question said before it is dropped or not spoken */
     this.answering = Promise.resolve();
@@ -199,9 +200,10 @@ export class Session {
      answer was waited for, and a transcription still running at the end never reached the day's ledger). */
   async settled() {
     for (let round = 0; round < 3; round++) {
-      await Promise.allSettled([this.answering, ...[...this.heardOrder.values()], ...[...this.transcribing].map(t => t.done), ...this.probing]);
-      if (!this.heardOrder.size && !this.transcribing.size && !this.probing.size) break;
+      await Promise.allSettled([this.answering, ...[...this.heardOrder.values()], ...[...this.transcribing].map(t => t.done), ...this.probing, ...this.quickWork, ...(this.quick?.running ?? [])]);
+      if (!this.heardOrder.size && !this.transcribing.size && !this.probing.size && !this.quickWork.size && !this.quick?.running.size) break;
     }
+    if (this.quick) this.costs.claude += this.quick.newCost();
   }
 
   /* Past a cap Angel stops paying for anything and says so once; typed questions get a reply saying so. */
@@ -425,7 +427,8 @@ export class Session {
 
   async hearPiece({ userId, packets, startedAt, final = true }) {
     if (this.ended || this.overCap()) return;
-    if (this.listenOnly || this.quick) return this.hearOnly({ userId, packets, startedAt });
+    if (this.listenOnly) return this.hearOnly({ userId, packets, startedAt });
+    if (this.quick) return this.tracked(this.hearOnly({ userId, packets, startedAt }));
     const piece = this.toWav(userId, packets);
     this.tallyPiece(userId, piece);
     if (!piece.wav) {
@@ -474,7 +477,11 @@ export class Session {
     await handling;
   }
 
+  /* kept in quickWork until it is done, whatever comes of it */
+  tracked(p) { const done = p.then(() => {}, () => {}).then(() => this.quickWork.delete(done)); this.quickWork.add(done); return p; }
+
   /* Where she only listens: the piece is transcribed and written down, and that is all (no stop, no check, no reply).
+     With quick answers on, those go out from here, and "Angel, stop" still cuts off an answer being spoken (to a typed question).
      Lines are put in the order they were said by the transcript itself. */
   async hearOnly({ userId, packets, startedAt }) {
     const piece = this.toWav(userId, packets);
@@ -505,7 +512,9 @@ export class Session {
     if (!heard.text || this.ended) return;
     const who = this.speakerOf(userId);
     const end = startedAt + piece.durationMs;
-    const reply = this.quick && !this.nearCap() ? this.quick.take({ userId, who, text: heard.text, early: side?.reply ?? null, lines: () => this.transcript.recent(6, this.now()).slice(-30) }) : null;
+    const stop = !!this.quick && this.isStop(heard.text, startedAt, end);
+    if (stop) { this.stop(startedAt); this.log.info(`${who.name} said stop: she stops`); }
+    const reply = this.quick && !stop && !this.nearCap() ? this.quick.take({ userId, who, text: heard.text, early: side?.reply ?? null, lines: () => this.transcript.recent(6, this.now()).slice(-30) }) : null;
     const line = this.transcript.add({ at: startedAt, end, userId, speaker: who.name, role: who.role, text: heard.text, kind: "voice", mark: reply ? { quick: true } : null });
     this.hearing.line();
     if (reply && line) await this.sayQuick(line, reply, end);
@@ -532,7 +541,7 @@ export class Session {
       if (heard.text && !this.ended && this.side.get(userId) === side) side.reply = this.quick.begin({ userId, who: this.speakerOf(userId), text: heard.text, lines: this.transcript.recent(6, this.now()).slice(-30) });
       return heard;
     });
-    side.hearing.catch(() => {}); /* the piece itself is then transcribed as usual */
+    this.tracked(side.hearing).catch(() => {}); /* the piece itself is then transcribed as usual */
   }
 
   /* what was heard on the side, if this piece is exactly that one */

@@ -91,3 +91,17 @@ test("(qk-13) the call: one try, the prompt cached, effort low; a refused or cut
   assert.deepEqual(await quickAnswer({ claude, model: "m", lines: "", last: "A: Angel" }), { raw: "Hi.", dollars: 0.5 }); assert.equal(o.retries, 0); assert.equal(body.system[0].cache_control.type, "ephemeral"); assert.equal(body.output_config.effort, "low"); assert.match(body.messages[0].content, /A: Angel$/);
   claude.create = async () => ({ stop_reason: "refusal", content: [{ type: "text", text: "I" }] }); assert.equal((await quickAnswer({ claude, model: "m", lines: "", last: "" })).raw, "");
 });
+test("(qk-14) \"Angel, stop\" cuts her off and gets no quick answer, and the line goes to the chat unmarked", async () => {
+  const x = setup({ words: ["Angel, stop."] }); let cut = 0; x.voice.stopSpeaking = () => { cut++; }; await x.s.start(); speech(x); await settle();
+  assert.equal(cut, 1); assert.equal(x.asked.length, 0); assert.deepEqual(x.pushed.map(l => [l.text, l.mark]), [["Angel, stop.", undefined]]);
+});
+test("(qk-15) a call still out when the session ends is waited for and counted", async () => {
+  const x = setup({ askMs: 120 }); await x.s.start(); lull(x); await sleep(30); assert.equal(x.asked.length, 1); const s = x.s.end(); assert.equal(s.costs.claude, 0);
+  await x.s.settled(); assert.ok(Math.abs(x.s.costs.claude - 0.002) < 1e-9);
+  const y = setup({ sttMs: 120 }); await y.s.start(); speech(y); await sleep(30); y.s.end(); await y.s.settled(); assert.ok(y.s.costs.stt > 0); assert.equal(y.asked.length, 0);
+});
+test("(qk-16) the last lines go even when the bridge can't take one of them", async () => {
+  const sent = [], f = new LiveFeed({ url: "http://x", key: null, table: "t", session: "s", waits: [1] }); let open = false, ended = 0;
+  f.post = async (l, end) => { if (!open) return "no answer in time"; if (l.some(x => x.text === "bad")) return "the bridge said 400"; sent.push(...l.map(x => x.text)); if (end) ended++; return null; };
+  for (const text of ["a", "bad", "b"]) f.push({ at: 1, speaker: "A", text }); f.clearTimer(f.timer); open = true; await f.end(); assert.deepEqual(sent, ["a", "b"]); assert.equal(ended, 1);
+});

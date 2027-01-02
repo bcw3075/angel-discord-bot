@@ -676,8 +676,8 @@ export class AngelBot {
         if (feed && this.feedEnds.has(feed.game)) feed.waitFor(this.feedEnds.get(feed.game));
         /* what is said here, sent at once to the owner's Foundry bridge for the Claude chat that follows the game (0.2.4) */
         hear = this.liveFeedFor(table, { session: folderName(startedAt), log });
-        /* her quick answers, with the chat behind them (0.2.5): only where that chat hears the table */
-        const quick = hear?.quick && this.services.quick ? new Quick({ ask: this.services.quick, maxDollars: cfg.quickMaxDollars, log, settle: line => hear.settle(line) }) : null;
+        /* her quick answers, with the chat behind them (0.2.5): only where that chat hears the table, and never at a table told she won't answer */
+        const quick = hear?.quick && table.answers && this.services.quick ? new Quick({ ask: this.services.quick, maxDollars: cfg.quickMaxDollars, log, settle: line => hear.settle(line) }) : null;
         if (quick) voice.lullMs = cfg.quickLullMs;
         const session = new Session({
           cfg, voice, post, log, showCosts,

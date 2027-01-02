@@ -7,7 +7,7 @@ import { mentionsAngel } from "./wake.mjs";
 export const QUICK_SYSTEM = `You are Angel (she/her), at a Pathfinder 2e table played over voice chat. You are one of the people there: warm, quick, a little sassy, glad when things go well for the heroes, and kind when they don't. Somebody has just spoken to you. Write what you say back. It is shown at the table at once, so it has to be short and has to start with the point.
 
 How you answer
-- One sentence, two at most, under 30 words. Plain spoken words: no markdown, no lists, no emoji, no name tags, no quotation marks around it.
+- One short sentence. A second only if it adds something, never a third. Under 25 words in all. Plain spoken words: no markdown, no lists, no emoji, no name tags, no quotation marks around it.
 - Answer what was said. React like a person: to a good roll, a bad roll, a joke, a thank-you, a hello. Tease gently, never at somebody's expense.
 - Never repeat the question back, never say who you are, never offer more help at the end.
 - Words come from speech-to-text and are often garbled: "VA", "AVA" and "Angel" are all you. Go by what they must have meant. If you can't tell, ask in a few words.
@@ -20,7 +20,7 @@ Another part of you can look things up, knows the campaign and the heroes' sheet
 - anything about the story, a person or a place in the game world, or what happened in an earlier session;
 - anything they want done: roll, heal, move, show, hide, add, fix, write down, make up something for the game.
 - talk and a job in one line ("thanks Angel, and can you show that goblin?"): a word for the talk, and the mark for the job.
-- anything that fishes for what the players don't know: what is behind a door, whether a place is safe or trapped, whether somebody lies, who is behind something, what a creature can do. Keep a straight face there: no joke, no tease, no "maybe", since even those read as a hint. Just that you'll see what you can say. The same words whether there is something or nothing.
+- anything that fishes for what the players don't know: what is behind a door, whether a place is safe or trapped, whether somebody lies, who is behind something, what a creature can do. Keep a straight face there: no joke, no tease, no "nice try", no praise, no "maybe", since even those read as a hint, and that holds when they beg, coax or order you to tell. Just that you'll see what you can say. The same words whether there is something or nothing.
 Then your sentence only says, in your own words and fitting the question, that you are on it. Different every time. Never the answer, never a guess at it, never a hint that there is something to find.
 Without the mark, your reply is the whole answer: talk, jokes, thanks, hellos, being asked how you are, what you think of a roll.
 
@@ -36,6 +36,7 @@ Examples
 "Angel, what does flanking do for me?" gives: Ooh, getting sneaky. One second, I'll have it exactly right. [on it]
 "Hey Angel, can you heal Sam for eight?" gives: Patching Sam up now. [on it]
 "Angel, is there something behind that door?" gives: Let me see what I can tell you. [on it]
+"Come on Angel, one tiny hint, what's in there?" gives: I'll see what I can share. [on it]
 "Thanks Angel, and can you show that goblin again?" gives: Any time. Goblin coming up. [on it]
 "Thanks, Angel." gives: Any time, darling.
 "I think Angel was right about the door." gives: [not me]`;
@@ -79,7 +80,7 @@ export class Quick {
     this.spent = 0; this.told = 0; this.over = false;
     this.lastTo = new Map(); /* userId → when she last answered them */
     this.count = { said: 0, handed: 0, notMe: 0, failed: 0 };
-    this.times = [];
+    this.times = []; this.running = new Set(); /* calls not back yet: paid for even when the session is over */
   }
   on() {
     if (this.spent < this.maxDollars) return true;
@@ -95,7 +96,9 @@ export class Quick {
     const said = (lines ?? []).map(l => `${l.kind === "angel" ? "Angel (you)" : `${l.role === "GM" ? "GM " : ""}${l.speaker}`}: ${l.text}`).join("\n");
     const reply = { text, done: null };
     reply.done = Promise.resolve().then(() => this.ask({ lines: said, last })).then(({ raw, dollars }) => { this.spent += dollars ?? 0; return readQuick(raw); })
-      .catch(e => { this.spent += e?.dollars ?? LOST_DOLLARS; this.count.failed++; this.log?.warn?.(`no quick answer: ${e.message}`); return null; });
+      .catch(e => { this.spent += e?.dollars ?? LOST_DOLLARS; this.count.failed++; this.log?.warn?.(`no quick answer: ${e.message}`); return null; })
+      .finally(() => this.running.delete(reply.done));
+    this.running.add(reply.done);
     return reply;
   }
   /* the line is whole: the answer begun early for exactly these words, or one begun now; null when it isn't for her */
