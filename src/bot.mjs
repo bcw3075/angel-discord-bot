@@ -88,6 +88,7 @@ export class AngelBot {
     Object.assign(this, { cfg, log, services, dataDir, speakersFile, tablesDir, VoiceLinkClass });
     this.warnedTables = new Set();
     this.sessions = new Map(); /* guildId → { session, voiceChannelId, textChannel, emptyTimer } */
+    this.updating = false;     /* an update is in and she is about to start again */
     this.joining = new Set();  /* guildIds with a /angel join still connecting */
     /* files that exist but can't be read are never taken as empty without a word (code review CR-7): each is kept
        aside as <name>.bad, logged, and told to the owner once she is logged in */
@@ -592,6 +593,8 @@ export class AngelBot {
     /* marked before the first await, so a second /angel join in the same moment can't make a second session */
     if (this.joining.has(i.guildId)) return i.reply({ content: "I'm already on my way in.", ...EPHEMERAL });
     if (this.dailyOver()) return i.reply({ content: `I've reached today's spending cap ($${this.cfg.maxDailyDollars}). I can join again tomorrow.`, ...EPHEMERAL });
+    /* files just replaced, a restart a moment away (src/selfupdate.mjs) */
+    if (this.updating) return i.reply({ content: "I'm just putting in an update. Try again in about half a minute.", ...EPHEMERAL });
     this.joining.add(i.guildId);
     try {
       await i.deferReply();

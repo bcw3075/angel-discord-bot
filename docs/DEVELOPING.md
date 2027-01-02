@@ -5,13 +5,14 @@ How the code works in general. Each feature's own decisions, details, checks and
 code, comments, tests, fixtures or docs (the privacy scan checks against a private word list).
 
 ## Layout
-- `src/main.mjs` starts the bot; `src/services.mjs` builds the shared wiring from `config.json`.
+- `src/main.mjs` is the launcher (puts a bad update back, `docs/features/updates.md`) and starts `src/app.mjs`, the bot; `src/services.mjs` builds the shared wiring from `config.json`.
 - `src/bot.mjs` (Discord) → `src/session.mjs` (one session) → `src/voice.mjs` (the voice channel), `src/stt.mjs` /
   `src/tts.mjs` (Deepgram), `src/wake.mjs` (was that for me?, and the checks while she waits at a busy table), `src/answer.mjs` (Claude + `src/aon.mjs`), `src/floor.mjs` (who is talking, from Discord's speaking signal, and the wait for a gap; 0.1.3).
 - `src/setup.mjs` and `src/check.mjs` are the owner's setup and check scripts.
 - `src/hearing.mjs` (0.2.0): the watch on whether she still hears the table; the session mends and the bot tells the owner.
 - `src/sitefeed.mjs` (0.2.1): the names said at a table sent live to its game's site (`docs/features/livenames.md`).
 - `src/livefeed.mjs` (0.2.4): what is said sent at once to the owner's Foundry bridge (`docs/features/livefeed.md`).
+- `src/selfupdate.mjs` and `src/zip.mjs` (0.2.4): she puts in her own updates (`docs/features/updates.md`).
 - `src/dm.mjs` and `src/outbox.mjs` (0.2.0): direct replies to her contacts and the approved messages she sends
   (`docs/features/messages.md`). `src/newer.mjs` (0.2.4): tells the owner when a newer Claude model is out
   (`docs/features/newer-models.md`). `src/tidy.mjs` (0.2.1): `npm run tidy`.
@@ -90,6 +91,7 @@ fill the change record, `gate` (it runs the doc check, the privacy scan and the 
 nothing from her: defaults fill the gap.
 
 ## Putting a build on the owner's PC
+- Since 0.2.4 is in: the release zip on `main`, then one `updates/ask.json` with its sha256 (`docs/features/updates.md`); read `updates/answer.json`. By hand, as below, only for the launcher and the `.cmd` files. A release that needs a newer launcher must still start under the old one.
 - Stage each changed file under a NEW folder in the outputs area, wait about ten seconds, copy it with `device_commit_files`, then read it back with `device_stage_files` and compare it byte for byte with the build. "written" is not proof: a file copied a second after it was written over arrived with its old content, and the owner's retest failed the same way (2026-11-14). A matching size is not enough either.
 - She restarts `Start Angel.cmd` to load new files; a running Angel keeps the old code.
 - `Test Angel.cmd` (docs/features/setup.md) runs the real check and answering with her keys, no Discord: use it before asking for a voice test, and read every answer in its report against Archives of Nethys. Voice-only paths (pieces of speech, the echo guard, talking over someone) need Discord.
@@ -108,9 +110,10 @@ nothing from her: defaults fill the gap.
 | messages | `docs/features/messages.md` | src/outbox.mjs, src/dm.mjs | 27 |
 | newer-models | `docs/features/newer-models.md` | src/newer.mjs | 10 |
 | session | `docs/features/session.md` | src/session.mjs | 26 |
-| setup | `docs/features/setup.md` | Install Angel.cmd, Test Angel.cmd, src/selftest.mjs, src/config.mjs, src/log.mjs, src/setup.mjs, src/check.mjs, src/services.mjs, src/main.mjs | 13 |
+| setup | `docs/features/setup.md` | Install Angel.cmd, Test Angel.cmd, src/selftest.mjs, src/config.mjs, src/log.mjs, src/setup.mjs, src/check.mjs, src/services.mjs, src/app.mjs | 13 |
 | tables | `docs/features/tables.md` | src/tables.mjs | 47 |
 | transcript | `docs/features/transcript.md` | src/transcript.mjs, src/tidy.mjs | 8 |
+| updates | `docs/features/updates.md` | src/main.mjs, src/selfupdate.mjs, src/zip.mjs | 22 |
 | voice | `docs/features/voice.md` | src/voice.mjs, src/capture.mjs, src/audio.mjs | 8 |
 | wake | `docs/features/wake.md` | src/wake.mjs | 14 |
 <!-- feature-index:end -->
