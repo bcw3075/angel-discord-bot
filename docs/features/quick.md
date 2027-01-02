@@ -56,6 +56,9 @@ Somebody says her name and two or three seconds later her answer is on the page:
 - (qk-28) {unit} a long speech has one answerer (`test/quick.test.mjs`).
 - (qk-29) {unit} decoding leaves room for the others' sound (`test/quick.test.mjs`).
 - (qk-30) {unit} late costs booked at a shutdown (`test/bot.test.mjs`).
+- (qk-32) {unit} the losing hearing changes nothing, its cost counts (`test/quick.test.mjs`).
+- (qk-33) {unit} a shared account's stop; no follow-up to an answer not yet given; opt-out while waiting (`test/quick.test.mjs`).
+- (qk-34) {unit} a long speech with pauses (`test/quick.test.mjs`).
 - (qk-31) {live} a practice at a real table: the time from the last word to the page, whether pauses are caught with real microphones, and whether she hands over what she should.
 
 ## Traps

@@ -8,7 +8,7 @@ const [root, url] = process.argv.slice(2), key = crypto.createPrivateKey(fs.read
 const PATH = "/table/lines", session = `try-${Date.now()}`, wait = ms => new Promise(r => setTimeout(r, ms));
 const f = new LiveFeed({ url, key, table: "feedtry", session, quick: true, log: { info: m => console.log(m), warn: m => console.log(m) } });
 const say = async (what, l) => {
-  const t = Date.now(); l.at = t; f.push(l); await f.sending; /* the same object: the marks find a line by it */ console.log(`${what}: ${f.waiting.length ? "NOT sent" : `sent in ${Date.now() - t} ms`}`); return l; };
+  const t = Date.now(), lost = f.dropped; l.at = t; f.push(l); await f.sending; /* the same object: the marks find a line by it */ console.log(`${what}: ${f.waiting.length || f.dropped > lost ? "NOT sent" : `sent in ${Date.now() - t} ms`}`); return l; };
 await say("plain line", { speaker: "Kim", role: "player", text: "feedtry: nice roll" });
 const q = { speaker: "Kim", role: "player", text: "feedtry: Angel, did you see that?", mark: { quick: true } }; await say("quick line", q);
 await wait(1200); await say("her answer", { speaker: "Angel", kind: "angel", text: "feedtry: I saw it, and I'm <b>framing</b> it.", mark: { re: q } });

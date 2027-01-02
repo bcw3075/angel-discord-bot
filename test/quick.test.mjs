@@ -117,8 +117,8 @@ test("(qk-18) one speaker's lines go out in the order they were said, a slow one
 });
 test("(qk-19) a quiet piece is tried on the side four times at most, and only three people at once", async () => {
   const quiet = Array.from({ length: 50 }, () => Buffer.from([0xf8, 0xff, 0xfe])), x = setup(); await x.s.start(); let made = 0; const was = x.s.newDecoder.bind(x.s); x.s.newDecoder = () => { made++; return was(); };
-  for (let i = 1; i <= 9; i++) { lull(x, quiet.slice(0, 30 + i)); await sleep(15); } assert.equal(made, 4); assert.equal(x.heard.length, 0); assert.equal(x.s.sideNow, 0);
-  const y = setup({ words: ["hm"], sttMs: 50 }); await y.s.start(); for (const u of ["A", "B", "C", "D", "E"]) lull(y, P, u); await sleep(20); assert.equal(y.heard.length, 3); await sleep(80); assert.equal(y.s.sideNow, 0);
+  for (let i = 1; i <= 9; i++) { lull(x, quiet.slice(0, 30 + i)); while (x.s.sideNow) await sleep(2); } assert.equal(made, 4); assert.equal(x.heard.length, 0); assert.equal(x.s.sideNow, 0);
+  const y = setup({ words: ["hm"], sttMs: 400 }); await y.s.start(); for (const u of ["A", "B", "C", "D", "E"]) lull(y, P, u); await sleep(250); assert.equal(y.heard.length, 3); await sleep(500); assert.equal(y.s.sideNow, 0);
 });
 test("(qk-20) somebody who opts out in the middle: their words start no answer", async () => {
   const x = setup({ sttMs: 40 }); await x.s.start(); lull(x); x.voice.shouldListen = () => false; await settle(); assert.equal(x.asked.length, 0);
@@ -160,4 +160,18 @@ test("(qk-28) a long speech whose first half called the chat is the chat's to th
 test("(qk-29) people pausing together are decoded one at a time, with the others' sound let in between", async () => {
   const x = setup({ words: ["hm"] }); await x.s.start(); const log = [], was = x.s.newDecoder.bind(x.s); x.s.newDecoder = () => { log.push("decode"); setImmediate(() => log.push("sound")); return was(); };
   for (const u of ["A", "B", "C"]) lull(x, P, u); assert.deepEqual(log, []); await settle(); assert.deepEqual(log.slice(0, 5), ["decode", "sound", "decode", "sound", "decode"]);
+});
+test("(qk-32) the hearing that loses can't throw the winner's answer away, and its cost is still counted", async () => {
+  const x = setup({ words: [""] }); let n = 0; x.s.stt = async () => { const k = n++; await sleep([5200, 4100, 700][k]); return { text: ["so", "Angel, hi", "Angel, hi"][k], seconds: 60 }; }; await x.s.start();
+  speech(x); await sleep(10); lull(x, P, "Sam", at + 2000); await sleep(20); speech(x, P, "Sam", at + 2000); await sleep(4900); assert.equal(x.asked.length, 1); assert.deepEqual(said(x), []); await sleep(500); assert.deepEqual(said(x), ["so", "Angel, hi", "Loud and clear."]); assert.equal(x.asked.length, 1);
+  const y = setup(); twice(y, [4200, "Angel, hi"], [900, "Angel, hi"]); await y.s.start(); lull(y); await sleep(20); speech(y); await sleep(4300); const one = y.s.costs.stt; y.s.end(); await y.s.settled(); assert.ok(Math.abs(y.s.costs.stt - 2 * one) < 1e-9, `${one} ${y.s.costs.stt}`);
+});
+test("(qk-33) a stop from a shared account works too; talk begun long before her answer isn't a follow-up; a side hearing waiting its turn is dropped at an opt-out", async () => {
+  const x = setup({ share: { Sam: ["Sam", "Lee"] }, words: ["Angel, stop."] }); let cut = 0; x.voice.stopSpeaking = () => { cut++; }; await x.s.start(); speech(x); await settle(); assert.equal(cut, 1);
+  const q = new Quick({ ask: async () => ({ raw: "x" }), now: () => 1e6 }); q.said("Sam", 0, false); assert.ok(q.wants("Sam", "oh and", 1e6 - 3000)); assert.ok(!q.wants("Sam", "so anyway", 1e6 - 12000));
+  const y = setup(); await y.s.start(); lull(y); y.voice.shouldListen = () => false; await settle(); assert.equal(y.heard.length, 0);
+});
+test("(qk-34) a long speech with short pauses stays the chat's: its first half ends by the clock", async () => {
+  const x = setup({ words: ["Angel, what I want to know is", "whether, Angel, I can jump that far"] }); await x.s.start();
+  x.voice.emit("speech", { userId: "Sam", packets: P, startedAt: at, final: false, endedAt: at + 4000 }); await settle(); speech(x, P, "Sam", at + 4020); await settle(); assert.equal(x.asked.length, 0);
 });

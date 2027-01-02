@@ -72,7 +72,7 @@ export class LiveFeed {
         if (this.failures) this.log?.info?.("live hearing: the bridge answers again"); this.failures = 0; this.batch = MAX_BATCH; continue;
       }
       /* a batch the bridge can't take (400) is cut in half, down to the one line it can't, which is left out: nothing behind it waits */
-      if (why === BAD) { if (part.length > 1) { this.batch = Math.ceil(part.length / 2); continue; } this.waiting = this.waiting.filter(l => l !== part[0]); this.dropped++; continue; }
+      if (why === BAD) { if (part.length > 1) { this.batch = Math.ceil(part.length / 2); continue; } this.waiting = this.waiting.filter(l => l !== part[0]); if (!this.refused) { this.refused = true; this.log?.warn?.("live hearing: the bridge can't take a line; it is left out (said once)"); } this.dropped++; continue; }
       if (!this.failures++) this.log?.warn?.(`live hearing: couldn't send (${why}); the transcript goes on, trying again`);
       if (this.ended) return;
       this.timer = this.setTimer(() => { this.timer = null; this.go(); }, this.waits[Math.min(this.failures, this.waits.length) - 1]); this.timer?.unref?.();
@@ -102,7 +102,7 @@ export class LiveFeed {
       if (++tries > 3 || Date.now() > until) break;
       await new Promise(r => this.setTimer(r, this.waits[0]));
     }
-    this.log?.info?.(`live hearing: ${this.sent} of ${this.n} lines sent${why ? `, the end wasn't (${why})` : ""}`);
+    this.log?.info?.(`live hearing: ${this.sent} of ${this.n} lines sent${this.dropped ? `, ${this.dropped} left out` : ""}${why ? `, the end wasn't (${why})` : ""}`);
   }
   /* a session that never started */
   drop() { this.ended = true; this.waiting = []; if (this.timer) { this.clearTimer(this.timer); this.timer = null; } }

@@ -72,7 +72,7 @@ export async function quickAnswer({ claude, model, lines, last }) {
 }
 /* the most one call may cost (its 1,000 tokens out at the dearest and a long talk in): kept free for each before it is
    made, and what a failed one counts for, since it may still be billed */
-const QUICK_MS = 4500, FOLLOW_MS = 20000, MOST_DOLLARS = 0.03;
+const QUICK_MS = 4500, FOLLOW_MS = 20000, EARLY_MS = 5000, MOST_DOLLARS = 0.03;
 
 /* The quick answers of one session: which lines get one, one answer each, and what they cost. */
 export class Quick {
@@ -90,8 +90,9 @@ export class Quick {
     if (!this.over) { this.over = true; this.log?.warn?.(`quick answers stop here: $${this.spent.toFixed(2)} spent; the chat takes every line`); }
     return false;
   }
-  /* her name, or the one she just answered talking on: by when they began to speak, not by when the words came back */
-  wants(userId, text, at = this.now()) { return this.on() && (callsHer(text) || at - (this.lastTo.get(userId) ?? -Infinity) < FOLLOW_MS); }
+  /* her name, or the one she just answered talking on: by when they began to speak, not by when the words came back. Talk begun well before
+     her answer isn't a follow-up to it */
+  wants(userId, text, at = this.now()) { const after = at - (this.lastTo.get(userId) ?? -Infinity); return this.on() && (callsHer(text) || (after < FOLLOW_MS && after > -EARLY_MS)); }
   /* an answer on its way: a promise of readQuick's result, never failing */
   begin({ userId, who, text, at, lines }) {
     if (!this.wants(userId, text, at)) return null;

@@ -10,7 +10,7 @@ export function gather(stream, { maxPackets, onSegment, onBroken, onClosed, now 
   let lull = null;
   const quiet = () => { if (!done && packets.length) { try { onLull({ packets: packets.slice(), startedAt }); } catch { /* listening goes on */ } } };
   const flush = final => {
-    if (packets.length) onSegment({ packets, startedAt, final });
+    if (packets.length) onSegment({ packets, startedAt, final, endedAt: now() });
     packets = []; startedAt = now();
   };
   stream.on("data", packet => {
