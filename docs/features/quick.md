@@ -1,6 +1,6 @@
 ---
 feature: quick
-files: [src/quick.mjs, tools/quicktime.mjs]
+files: [src/quick.mjs, tools/quicktime.mjs, tools/quicktry.mjs]
 functions: []
 dependsOn: [livefeed, voice, session, transcript, wake]
 since: 0.2.4
