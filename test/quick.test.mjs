@@ -105,3 +105,23 @@ test("(qk-16) the last lines go even when the bridge can't take one of them", as
   f.post = async (l, end) => { if (!open) return "no answer in time"; if (l.some(x => x.text === "bad")) return "the bridge said 400"; sent.push(...l.map(x => x.text)); if (end) ended++; return null; };
   for (const text of ["a", "bad", "b"]) f.push({ at: 1, speaker: "A", text }); f.clearTimer(f.timer); open = true; await f.end(); assert.deepEqual(sent, ["a", "b"]); assert.equal(ended, 1);
 });
+test("(qk-17) a speech cut at 30 s is written down and not answered in the middle", async () => {
+  const x = setup({ words: ["Angel, so what I want to know is", "whether I can jump that far?"] }); await x.s.start();
+  x.voice.emit("speech", { userId: "Sam", packets: P, startedAt: at, final: false }); await settle(); assert.equal(x.asked.length, 0); assert.equal(x.pushed.length, 1); assert.equal(x.pushed[0].mark, undefined, "her name in it calls the chat");
+  speech(x, P, "Sam", at + 1000); await settle(); assert.equal(x.asked.length, 0); assert.equal(x.pushed.length, 2);
+});
+test("(qk-18) one speaker's lines go out in the order they were said, a slow one first; another speaker isn't held up", async () => {
+  const x = setup({ words: ["first", "second", "third"] }); let n = 0; x.s.stt = async () => { const k = n++; await sleep(k ? 5 : 150); return { text: ["first", "second", "third"][k], seconds: 1 }; }; await x.s.start();
+  speech(x); speech(x, P, "Sam", at + 2000); speech(x, P, "Kim", at + 3000); await sleep(60); assert.deepEqual(x.pushed.map(l => l.text), ["third"]); await sleep(200); assert.deepEqual(x.pushed.map(l => l.text), ["third", "first", "second"]); assert.equal(x.s.heardOrder.size, 0);
+});
+test("(qk-19) a quiet piece is tried on the side four times at most, and only three people at once", async () => {
+  const quiet = Array.from({ length: 50 }, () => Buffer.from([0xf8, 0xff, 0xfe])), x = setup(); await x.s.start(); let made = 0; const was = x.s.newDecoder.bind(x.s); x.s.newDecoder = () => { made++; return was(); };
+  for (let i = 1; i <= 9; i++) lull(x, quiet.slice(0, 30 + i)); assert.equal(made, 4); assert.equal(x.heard.length, 0); assert.equal(x.s.sideNow, 0);
+  const y = setup({ words: ["hm"], sttMs: 50 }); await y.s.start(); for (const u of ["A", "B", "C", "D", "E"]) lull(y, P, u); await sleep(20); assert.equal(y.heard.length, 3); await sleep(80); assert.equal(y.s.sideNow, 0);
+});
+test("(qk-20) somebody who opts out in the middle: their words start no answer", async () => {
+  const x = setup({ sttMs: 40 }); await x.s.start(); lull(x); x.voice.shouldListen = () => false; await settle(); assert.equal(x.asked.length, 0);
+});
+test("(qk-21) two calls at once can't run past the limit together", async () => {
+  const x = setup({ maxDollars: 0.008, askMs: 40 }); await x.s.start(); speech(x); speech(x, P, "Kim", at + 10); await sleep(150); assert.equal(x.asked.length, 1); assert.equal(x.pushed.filter(l => l.kind !== "angel").length, 2);
+});

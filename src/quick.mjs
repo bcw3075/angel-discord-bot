@@ -83,7 +83,9 @@ export class Quick {
     this.times = []; this.running = new Set(); /* calls not back yet: paid for even when the session is over */
   }
   on() {
-    if (this.spent < this.maxDollars) return true;
+    /* a call still out counts as a cent, so several at once can't run past the limit together */
+    if (this.spent + this.running.size * 0.01 < this.maxDollars) return true;
+    if (this.spent < this.maxDollars) return false;
     if (!this.over) { this.over = true; this.log?.warn?.(`quick answers stop here: $${this.spent.toFixed(2)} spent; the chat takes every line`); }
     return false;
   }

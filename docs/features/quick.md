@@ -40,12 +40,19 @@ Somebody says her name and two or three seconds later her answer is on the page:
 - (qk-14) {unit} "Angel, stop" cuts her off and gets no quick answer (`test/quick.test.mjs`).
 - (qk-15) {unit} a call still out at the end is waited for and counted (`test/quick.test.mjs`).
 - (qk-16) {unit} one line the bridge refuses doesn't hold up the last ones (`test/quick.test.mjs`).
-- (qk-17) {live} a practice at a real table: the time from the last word to the page, whether pauses are caught with real microphones, and whether she hands over what she should.
+- (qk-17) {unit} a speech cut at 30 s is never answered in the middle (`test/quick.test.mjs`).
+- (qk-18) {unit} one speaker's lines stay in order, others aren't held up (`test/quick.test.mjs`).
+- (qk-19) {unit} quiet pieces count as tries; three side hearings at once (`test/quick.test.mjs`).
+- (qk-20) {unit} opting out in the middle starts no answer (`test/quick.test.mjs`).
+- (qk-21) {unit} calls at once stay inside the limit (`test/quick.test.mjs`).
+- (qk-22) {live} a practice at a real table: the time from the last word to the page, whether pauses are caught with real microphones, and whether she hands over what she should.
 
 ## Traps
 - A table told she won't answer (`answers: false`) never gets quick answers, whatever data/livefeed.json says.
 - People fishing for secrets got a playful "nice try" in the first real check; she now keeps a straight face there, since a tease can read as a hint. `tools/quicktry.mjs` reads what she says to such lines.
 
 ## Open items
+- A reply Discord refuses to post is only logged; the bridge still counts the line as answered (the owner's live journal shows it all the same).
+- Words still being transcribed when the session ends, or said in its last second, are lost, as before quick answers.
 - An open microphone that never pauses gives no lull: the answer then begins at the piece's end, about a second later.
 - With nobody listening in the chat, a handed-over question gets only "on it".
