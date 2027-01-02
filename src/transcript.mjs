@@ -27,7 +27,7 @@ export class Transcript {
   }
 
   /* kind: "voice" (said), "text" (typed), "angel" (Angel's answer) */
-  add({ at = Date.now(), end = null, userId = null, speaker, role = "player", text, kind = "voice", typed = false }) {
+  add({ at = Date.now(), end = null, userId = null, speaker, role = "player", text, kind = "voice", typed = false, mark = null }) {
     /* one line each: a typed message with line breaks could otherwise look like several lines, one of them "the GM's" */
     const line = { at, userId, speaker, role, text: String(text).replace(/\s+/g, " ").trim(), kind };
     /* an answer of hers that was only written, never said aloud (code review CR-4) */
@@ -35,6 +35,8 @@ export class Transcript {
     /* when the piece of speech ended (it began at `at`): what tidy() measures the gap to the next piece from */
     if (Number.isFinite(end) && end >= at) line.end = end;
     if (!line.text) return null;
+    /* for the live feed only (the quick answers, 0.2.5): never in the file, never in what Claude is given */
+    if (mark) Object.defineProperty(line, "mark", { value: mark });
     let i = this.lines.length;
     while (i > 0 && this.lines[i - 1].at > at) i--;
     this.lines.splice(i, 0, line);

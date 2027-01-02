@@ -2,6 +2,8 @@
    live Claude in the chat (who knows the campaign and can change things in Foundry) is told about anything bigger.
    Everything here is heard or read by players: no campaign notes, no hidden things, nothing but the table's own words. */
 
+import { mentionsAngel } from "./wake.mjs";
+
 export const QUICK_SYSTEM = `You are Angel (she/her), at a Pathfinder 2e table played over voice chat. You are one of the people there: warm, quick, a little sassy, glad when things go well for the heroes, and kind when they don't. Somebody has just spoken to you. Write what you say back. It is shown at the table at once, so it has to be short and has to start with the point.
 
 How you answer
@@ -36,3 +38,72 @@ Examples
 
 /* the last lines of the table, then the one to answer */
 export const quickUser = (lines, last) => `The table, lately:\n${lines || "(quiet so far)"}\n\nSaid to you just now:\n${last}`;
+
+
+/* ---- the call ---- */
+const NAMES = /(?:^|[^\p{L}])(?:angel|ava|v\.?\s?a)(?![\p{L}])/iu;
+/* her name, as the table says it and as the transcriber writes it ("V a.") */
+export const callsHer = text => NAMES.test(String(text)) || mentionsAngel(text);
+
+/* what came back: { text, handed } to say, { notMe }, or null when there is nothing to say */
+export function readQuick(raw) {
+  const t = String(raw ?? ""), handed = /\[\s*on it\s*\]/i.test(t);
+  if (/\[\s*not me\s*\]/i.test(t)) return { notMe: true };
+  const text = t.replace(/\[[^\]]*\]/g, " ").replace(/[*_`#<>|]+/g, "").replace(/\s+/g, " ").trim().slice(0, 300);
+  if (!text && !handed) return null;
+  return { text: text || "One second, let me look.", handed };
+}
+
+/* One short reply. Never sent twice: the chat behind her takes over faster than a second try would. */
+export async function quickAnswer({ claude, model, lines, last }) {
+  const m = await claude.create({
+    model, max_tokens: 1000, output_config: { effort: "low" },
+    system: [{ type: "text", text: QUICK_SYSTEM, cache_control: { type: "ephemeral" } }],
+    messages: [{ role: "user", content: quickUser(lines, last) }],
+  }, { retries: 0, timeoutMs: QUICK_MS });
+  const dollars = claude.cost(model, m.usage);
+  /* refused or cut off: what there is of it isn't said */
+  return { raw: m.stop_reason === "end_turn" ? (m.content ?? []).filter(b => b.type === "text").map(b => b.text).join("") : "", dollars };
+}
+/* a call that failed may still be billed: counted at about its most */
+const QUICK_MS = 4500, FOLLOW_MS = 20000, LOST_DOLLARS = 0.01;
+
+/* The quick answers of one session: which lines get one, one answer each, and what they cost. */
+export class Quick {
+  constructor({ ask, maxDollars = 3, log = null, settle = () => {}, now = Date.now }) {
+    Object.assign(this, { ask, maxDollars, log, settle, now });
+    this.spent = 0; this.told = 0; this.over = false;
+    this.lastTo = new Map(); /* userId → when she last answered them */
+    this.count = { said: 0, handed: 0, notMe: 0, failed: 0 };
+    this.times = [];
+  }
+  on() {
+    if (this.spent < this.maxDollars) return true;
+    if (!this.over) { this.over = true; this.log?.warn?.(`quick answers stop here: $${this.spent.toFixed(2)} spent; the chat takes every line`); }
+    return false;
+  }
+  /* her name, or the one she just answered talking on */
+  wants(userId, text) { return this.on() && (callsHer(text) || this.now() - (this.lastTo.get(userId) ?? -Infinity) < FOLLOW_MS); }
+  /* an answer on its way: a promise of readQuick's result, never failing */
+  begin({ userId, who, text, lines }) {
+    if (!this.wants(userId, text)) return null;
+    const last = `${who.role === "GM" ? "GM " : ""}${who.name}: ${text}${callsHer(text) ? "" : "\n(Your name wasn't said. They spoke with you a moment ago; if this isn't plainly meant for you, write [not me].)"}`;
+    const said = (lines ?? []).map(l => `${l.kind === "angel" ? "Angel (you)" : `${l.role === "GM" ? "GM " : ""}${l.speaker}`}: ${l.text}`).join("\n");
+    const reply = { text, done: null };
+    reply.done = Promise.resolve().then(() => this.ask({ lines: said, last })).then(({ raw, dollars }) => { this.spent += dollars ?? 0; return readQuick(raw); })
+      .catch(e => { this.spent += e?.dollars ?? LOST_DOLLARS; this.count.failed++; this.log?.warn?.(`no quick answer: ${e.message}`); return null; });
+    return reply;
+  }
+  /* the line is whole: the answer begun early for exactly these words, or one begun now; null when it isn't for her */
+  take({ userId, who, text, early, lines }) {
+    const r = early?.text === text ? early : this.begin({ userId, who, text, lines: lines() });
+    return r?.done.then(v => { if (v?.notMe) this.count.notMe++; return v; }) ?? null;
+  }
+  /* what was spent since this was last asked, for the session's own count */
+  newCost() { const d = this.spent - this.told; this.told = this.spent; return d; }
+  said(userId, ms, handed) { this.lastTo.set(userId, this.now()); this.count.said++; if (handed) this.count.handed++; this.times.push(ms); this.log?.info?.(`quick answer ${(ms / 1000).toFixed(1)} s after the last word${handed ? ", handed to the chat" : ""}`); }
+  report() {
+    const t = [...this.times].sort((a, b) => a - b), c = this.count;
+    return `quick answers: ${c.said} (${c.handed} handed to the chat), ${c.notMe} not for her, ${c.failed} failed${t.length ? `, middle ${(t[t.length >> 1] / 1000).toFixed(1)} s, slowest ${(t.at(-1) / 1000).toFixed(1)} s` : ""}, $${this.spent.toFixed(2)}`;
+  }
+}

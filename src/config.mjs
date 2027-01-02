@@ -24,6 +24,11 @@ export const DEFAULTS = Object.freeze({
   guildId: "",
   answerModel: "claude-sonnet-5-6",
   gateModel: "claude-haiku-5-5",
+  /* the quick answers (src/quick.mjs; on only by data/livefeed.json): who writes them, how long a pause starts one on
+     its way, and the most they may cost in one session */
+  quickModel: "claude-opus-5-6",
+  quickLullMs: 300,
+  quickMaxDollars: 3,
   maxAnswerTokens: 3000,
   sttModel: "nova-3",
   ttsVoice: "aura-2-thalia-en",

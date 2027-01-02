@@ -1,0 +1,92 @@
+/* The quick answers (src/quick.mjs and its part of the session), with stand-ins: no paid call. */
+import { test, afterEach } from "node:test";
+import assert from "node:assert/strict";
+import { EventEmitter } from "node:events";
+import { Quick, callsHer, readQuick, quickAnswer } from "../src/quick.mjs";
+import { Session } from "../src/session.mjs";
+import { LiveFeed } from "../src/livefeed.mjs";
+import { Transcript } from "../src/transcript.mjs";
+import { gather } from "../src/capture.mjs";
+import { DEFAULTS } from "../src/config.mjs";
+import { FakeStream, tonePackets, sleep } from "./helpers.mjs";
+
+class FakeVoice extends EventEmitter { stopSpeaking() {} inEchoWindow() { return false; } leave() {} shouldListen() { return true; } ignore() {} }
+const made = []; afterEach(() => { for (const s of made.splice(0)) s.end(); });
+function setup({ say = "Loud and clear. [on it]", words = ["Angel, can you hear us?"], share = {}, cfg = {}, sttMs = 0, askMs = 0, maxDollars = 3 } = {}) {
+  const asked = [], heard = [], settled = [], pushed = [], logs = [], voice = new FakeVoice();
+  const quick = new Quick({ maxDollars, settle: l => settled.push(l.text), log: { info: m => logs.push(m), warn: m => logs.push(m) }, ask: async q => { asked.push(q); await sleep(askMs); if (say instanceof Error) throw say; return { raw: typeof say === "function" ? say(q) : say, dollars: 0.002 }; } });
+  const s = new Session({ cfg: { ...DEFAULTS, hearingCheckMs: 3_600_000, ...cfg }, voice, quick, shared: share, post: { send: async () => ({}) },
+    stt: async () => { const t = words[Math.min(heard.length, words.length - 1)]; heard.push(t); await sleep(sttMs); if (t instanceof Error) throw t; return { text: t, seconds: 60 }; },
+    tts: async () => [], gate: async () => { throw new Error("the old path ran"); }, answer: async () => { throw new Error("the old path ran"); }, speakerOf: id => ({ name: id, role: id === "Gem" ? "GM" : "player" }),
+    transcript: new Transcript({ onLine: l => pushed.push(l) }), log: { info: m => logs.push(m), warn: m => logs.push(m), error: m => logs.push(m) } });
+  made.push(s); return { s, quick, voice, asked, heard, settled, pushed, logs };
+}
+const settle = () => sleep(80), P = tonePackets(1), at = Date.now();
+const lull = (x, packets = P, userId = "Sam", startedAt = at) => x.voice.emit("lull", { userId, packets, startedAt });
+const speech = (x, packets = P, userId = "Sam", startedAt = at) => x.voice.emit("speech", { userId, packets, startedAt, final: true });
+
+test("(qk-1) her names as said and as transcribed; other words not", () => {
+  for (const t of ["Angel, hi", "hey VA", "V a. Did you see", "V.A., look", "okay Ava", "AVA?", "angle, what"]) assert.ok(callsHer(t), t);
+  for (const t of ["I have a sword", "the van", "avatar", "nova attack", "evangel", "lava"]) assert.ok(!callsHer(t), t);
+});
+test("(qk-2) the marks are read and never shown", () => {
+  assert.deepEqual(readQuick("On my way. [on it]"), { text: "On my way.", handed: true });
+  assert.deepEqual(readQuick("*Ha!* Nice."), { text: "Ha! Nice.", handed: false });
+  assert.deepEqual(readQuick("[not me]"), { notMe: true }); assert.equal(readQuick(" "), null);
+  assert.equal(readQuick("[on it]").handed, true); assert.ok(readQuick("[on it]").text); assert.equal(readQuick("<b>x</b>").text, "bx/b");
+});
+test("(qk-3) a pause gives the piece so far, again after more talk, and never after the end", async () => {
+  const st = new FakeStream(), lulls = [], segs = []; gather(st, { maxPackets: 1000, lullMs: 40, onLull: l => lulls.push(l.packets.length), onSegment: s => segs.push(s.packets.length) });
+  st.feed(P.slice(0, 5)); await sleep(70); assert.deepEqual(lulls, [5]); await sleep(60); assert.deepEqual(lulls, [5], "once a pause");
+  st.feed(P.slice(0, 3)); await sleep(70); assert.deepEqual(lulls, [5, 8]); st.feed(P.slice(0, 1)); st.end(); await sleep(70); assert.deepEqual(lulls, [5, 8]); assert.deepEqual(segs, [9]);
+});
+test("(qk-4) begun at the pause, said when the piece turns out the same; heard and paid once; the old path never runs", async () => {
+  const x = setup(); await x.s.start(); lull(x); await settle(); assert.equal(x.asked.length, 1); assert.equal(x.pushed.length, 0, "nothing is shown before the piece is whole");
+  speech(x); await settle(); assert.equal(x.heard.length, 1); assert.equal(x.asked.length, 1);
+  assert.deepEqual(x.pushed.map(l => [l.speaker, l.text]), [["Sam", "Angel, can you hear us?"], ["Angel", "Loud and clear."]]);
+  assert.equal(x.pushed[0].mark.quick, true); assert.equal(x.pushed[1].mark.re, x.pushed[0]); assert.equal(x.pushed[1].mark.handed, true);
+  assert.ok(!JSON.stringify(x.pushed).includes("mark"), "the marks stay out of the file");
+  assert.ok(Math.abs(x.s.costs.claude - 0.002) < 1e-9); assert.ok(x.s.costs.stt > 0.004 && x.s.costs.stt < 0.008); assert.ok(!x.logs.some(m => /old path/.test(m)), x.logs.join());
+});
+test("(qk-5) the speaker goes on: the early answer is thrown away and the whole question gets its own", async () => {
+  const x = setup({ words: ["Angel, can you", "Angel, can you sing?"], say: q => (/sing/.test(q.last) ? "La la la." : "Can I what?") }); await x.s.start();
+  lull(x, P.slice(0, 30)); await settle(); speech(x); await settle();
+  assert.deepEqual(x.pushed.map(l => l.text), ["Angel, can you sing?", "La la la."]); assert.equal(x.asked.length, 2); assert.ok(Math.abs(x.s.costs.claude - 0.004) < 1e-9);
+});
+test("(qk-6) a piece that ends before its side hearing is back uses it all the same", async () => {
+  const x = setup({ sttMs: 40, askMs: 20 }); await x.s.start(); lull(x); speech(x); await sleep(200); assert.equal(x.heard.length, 1); assert.equal(x.asked.length, 1); assert.equal(x.pushed.length, 2);
+});
+test("(qk-7) talk that isn't for her costs no answer; no pause heard, the whole piece still gets one", async () => {
+  const x = setup({ words: ["pass the chips", "VA, hello"] }); await x.s.start(); speech(x); await settle(); assert.equal(x.asked.length, 0); assert.equal(x.pushed[0].mark, undefined);
+  speech(x, P, "Sam", at + 5000); await settle(); assert.equal(x.asked.length, 1); assert.equal(x.pushed.length, 3);
+});
+test("(qk-8) the one she answered may go on without her name, and is told so; others may not", async () => {
+  const x = setup({ words: ["Angel, hi", "and how are you?", "nice dice"], say: q => (/wasn't said/.test(q.last) ? "[not me]" : "Hello you.") }); await x.s.start();
+  speech(x); await settle(); speech(x, P, "Sam", at + 3000); await settle(); assert.equal(x.asked.length, 2); assert.deepEqual(x.settled, ["and how are you?"]); assert.equal(x.pushed.length, 3, "not for her: nothing said");
+  speech(x, P, "Kim", at + 6000); await settle(); assert.equal(x.asked.length, 2);
+});
+test("(qk-9) a failed answer or hearing loses no line, and the line stays marked for the bridge to hand on", async () => {
+  const x = setup({ say: new Error("Claude answered 529") }); await x.s.start(); lull(x); await settle(); speech(x); await settle();
+  assert.deepEqual(x.pushed.map(l => l.text), ["Angel, can you hear us?"]); assert.equal(x.pushed[0].mark.quick, true); assert.ok(x.s.costs.claude > 0);
+  const y = setup({ words: [new Error("Deepgram 500"), "Angel, hi"] }); await y.s.start(); lull(y); await settle(); speech(y); await settle(); assert.deepEqual(y.pushed.map(l => l.text), ["Angel, hi", "Loud and clear."]);
+});
+test("(qk-10) past her own limit, or near the session's, lines go on unmarked and nothing is asked", async () => {
+  const x = setup({ maxDollars: 0.001 }); await x.s.start(); speech(x); await settle(); speech(x, P, "Sam", at + 3000); await settle(); assert.equal(x.asked.length, 1); assert.equal(x.pushed.at(-1).mark, undefined); assert.equal(x.pushed.length, 3);
+  const y = setup({ cfg: { maxSessionDollars: 1 } }); await y.s.start(); lull(y); speech(y); await settle(); assert.equal(y.asked.length, 0); assert.equal(y.pushed.length, 1);
+});
+test("(qk-11) at most four side hearings a piece, none over 15 s, none for a shared account", async () => {
+  const x = setup({ words: ["so anyway"] }); await x.s.start(); for (let i = 1; i <= 7; i++) { lull(x, P.slice(0, 25 + i)); await sleep(5); } assert.equal(x.heard.length, 4);
+  lull(x, tonePackets(16), "Kim"); await settle(); assert.equal(x.heard.length, 4);
+  const y = setup({ share: { Sam: ["Sam", "Lee"] } }); await y.s.start(); lull(y); await settle(); assert.equal(y.heard.length, 0);
+});
+test("(qk-12) on the wire: the marks point at the line's number", async () => {
+  const sent = [], f = new LiveFeed({ url: "http://x", key: null, table: "t", session: "s" }); f.post = async l => { sent.push(...l); return null; };
+  const t = new Transcript({ onLine: l => f.push(l) }); t.add({ at: 1, speaker: "A", text: "chat" });
+  const a = t.add({ at: 2, speaker: "A", text: "Angel?", mark: { quick: true } }); t.add({ at: 3, speaker: "Angel", text: "Yes?", kind: "angel", mark: { re: a, handed: true } }); f.settle(a); await settle();
+  assert.deepEqual(sent.map(l => [l.n, l.role, !!l.quick, l.re, !!l.handed, !!l.skip]), [[1, "player", false, undefined, false, false], [2, "player", true, undefined, false, false], [3, "angel", false, 2, true, false], [4, "angel", false, 2, false, true]]);
+});
+test("(qk-13) the call: one try, the prompt cached, effort low; a refused or cut-off reply isn't said", async () => {
+  let body, o; const claude = { create: async (b, x) => { body = b; o = x; return { stop_reason: "end_turn", content: [{ type: "thinking", thinking: "" }, { type: "text", text: "Hi." }], usage: {} }; }, cost: () => 0.5 };
+  assert.deepEqual(await quickAnswer({ claude, model: "m", lines: "", last: "A: Angel" }), { raw: "Hi.", dollars: 0.5 }); assert.equal(o.retries, 0); assert.equal(body.system[0].cache_control.type, "ephemeral"); assert.equal(body.output_config.effort, "low"); assert.match(body.messages[0].content, /A: Angel$/);
+  claude.create = async () => ({ stop_reason: "refusal", content: [{ type: "text", text: "I" }] }); assert.equal((await quickAnswer({ claude, model: "m", lines: "", last: "" })).raw, "");
+});

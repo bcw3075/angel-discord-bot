@@ -68,6 +68,7 @@ test("lf-6: --init makes the key once and leaves it off; --on and --off; the pri
   assert.equal(Buffer.from(pub, "base64").length, 32); assert.equal(JSON.parse(fs.readFileSync(o.feedFile)).on, false);
   await main(["--init", "https://x.example", "home"], o); assert.equal(fs.readFileSync(o.keyFile, "utf8"), pem); assert.ok(said.at(-1).endsWith(pub));
   await main(["--on"], o); assert.equal(JSON.parse(fs.readFileSync(o.feedFile)).on, true); await main(["--off"], o); assert.equal(JSON.parse(fs.readFileSync(o.feedFile)).on, false);
+  await main(["--quick-on"], o); await main(["--on"], o); assert.deepEqual([JSON.parse(fs.readFileSync(o.feedFile))].map(f => [f.on, f.quick])[0], [true, true]); await main(["--quick-off"], o); assert.equal(readFeed(fs.readFileSync(o.feedFile, "utf8")).quick, false);
   assert.ok(!said.join("\n").includes(pem.split("\n")[1]));
 });
 test("lf-7: a hanging bridge never holds up the transcript", async () => {

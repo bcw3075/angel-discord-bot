@@ -1,0 +1,43 @@
+---
+feature: quick
+files: [src/quick.mjs, tools/quicktime.mjs]
+functions: []
+dependsOn: [livefeed, voice, session, transcript, wake]
+since: 0.2.4
+---
+Somebody says her name and two or three seconds later her answer is on the page: one short reply by the API, with the owner's Claude chat behind it for everything that needs looking up or doing.
+
+## Decisions
+- The owner's goal (2027-01-01): a real conversation, 2 to 3 seconds from the last word to her first. The chat alone took 8 to 10.
+- Two halves. The quick half talks (banter, thanks, a good roll). Rules, the fight, the campaign and anything to be done get one sentence that she is on it, and the mark `[on it]` wakes the chat. It never gives a rule from its head.
+- It starts at a short pause (`quickLullMs`, 300 ms) instead of the long one that ends a piece (900 ms), but says nothing until the piece has ended unchanged. So a speaker who only took a breath is never answered halfway, and no wait is added: the answer takes longer than the 600 ms between the two.
+- Opus 5.6 at low effort. Timed on the owner's PC, six questions each, first sentence middle and slowest: Haiku 5.5 433 and 483 ms, Sonnet 5.6 892 and 1,049, Opus 5.6 981 and 1,107. Haiku mixed up who did what. The whole reply comes within 50 ms of its first sentence, so it isn't streamed.
+- Off unless `data/livefeed.json` has `"quick": true` beside `"on": true`. While it is on, her spoken question path (check, lookup, spoken answer) doesn't run at that table, so nobody is answered twice; typed questions are answered as before.
+- Everything she says is read by players, so the quick half is given only the table's own words: no house rules, notes or names of hidden things.
+- Its own limit (`quickMaxDollars`, $3 a session), and a dollar kept free under the session's cap, since past that cap she stops listening too. Past either, lines go to the chat unmarked.
+
+## How it works
+- `gather` calls back at each pause; `VoiceLink` emits "lull"; `Session.onLull` decodes the piece so far with a decoder of its own, transcribes it, and if it is for her (`Quick.wants`: her name, or the one she answered in the last 20 s) begins the answer. At most 4 such hearings a piece, none past 15 s, none for an account people share.
+- When the piece ends with the same number of packets, `hearOnly` takes those words and that answer: nothing is heard or paid twice. Otherwise both are thrown away and the whole piece gets its own.
+- The line goes to the bridge marked `quick`; her reply goes with `re` (the line's number) and `handed` when the chat must act. `[not me]` sends `skip`. When nothing comes back the bridge wakes the chat for the line after 5 s by itself, so a failure here is never silence.
+- The log says how long each took from the last word, and a line of totals at the end.
+
+## Checks
+- (qk-1) {unit} her names as said and transcribed (`test/quick.test.mjs`).
+- (qk-2) {unit} marks read, never shown (`test/quick.test.mjs`).
+- (qk-3) {unit} one call a pause, none after the end (`test/quick.test.mjs`).
+- (qk-4) {unit} begun early, said once, paid once; the old path doesn't run (`test/quick.test.mjs`).
+- (qk-5) {unit} a speaker who goes on (`test/quick.test.mjs`).
+- (qk-6) {unit} a piece that ends before its side hearing is back (`test/quick.test.mjs`).
+- (qk-7) {unit} talk not for her; a piece with no pause heard (`test/quick.test.mjs`).
+- (qk-8) {unit} going on without her name (`test/quick.test.mjs`).
+- (qk-9) {unit} failures lose no line (`test/quick.test.mjs`).
+- (qk-10) {unit} both limits (`test/quick.test.mjs`).
+- (qk-11) {unit} the limits on side hearings (`test/quick.test.mjs`).
+- (qk-12) {unit} the marks on the wire (`test/quick.test.mjs`).
+- (qk-13) {unit} one try, cached prompt, a refused or cut-off reply isn't said (`test/quick.test.mjs`).
+- (qk-14) {live} a practice at a real table: the time from the last word to the page, whether pauses are caught with real microphones, and whether she hands over what she should.
+
+## Open items
+- An open microphone that never pauses gives no lull: the answer then begins at the piece's end, about a second later.
+- With nobody listening in the chat, a handed-over question gets only "on it".

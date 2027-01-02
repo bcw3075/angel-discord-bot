@@ -10,6 +10,7 @@ import { Session, summaryText, LISTEN_ONLY_REPLY } from "./session.mjs";
 import { Transcript, folderName } from "./transcript.mjs";
 import { feedFor } from "./sitefeed.mjs";
 import { liveFeedFor } from "./livefeed.mjs";
+import { Quick } from "./quick.mjs";
 import { typedAnswer, shortQuestion } from "./answer.mjs";
 import { isStopRequest } from "./wake.mjs";
 import { readSpeakers, writeSpeakers, readText, DATA_DIR, LOCAL_FILES } from "./config.mjs";
@@ -675,6 +676,9 @@ export class AngelBot {
         if (feed && this.feedEnds.has(feed.game)) feed.waitFor(this.feedEnds.get(feed.game));
         /* what is said here, sent at once to the owner's Foundry bridge for the Claude chat that follows the game (0.2.4) */
         hear = this.liveFeedFor(table, { session: folderName(startedAt), log });
+        /* her quick answers, with the chat behind them (0.2.5): only where that chat hears the table */
+        const quick = hear?.quick && this.services.quick ? new Quick({ ask: this.services.quick, maxDollars: cfg.quickMaxDollars, log, settle: line => hear.settle(line) }) : null;
+        if (quick) voice.lullMs = cfg.quickLullMs;
         const session = new Session({
           cfg, voice, post, log, showCosts,
           stt: terms ? (wav, o = {}) => this.services.stt(wav, { ...o, terms }) : this.services.stt,
@@ -687,7 +691,7 @@ export class AngelBot {
           listenOnly: !table.answers,
           shared: table.shared ?? {},
           quietTest: table.quietTest === true,
-          alert,
+          alert, quick,
           transcript: new Transcript({ dir: cfg.saveTranscript ? path.join(sessionsDir, folderName(startedAt)) : null, startedAt, title: channel.guild.name, onLine: feed || hear ? line => { try { feed?.push(line); } finally { hear?.push(line); } } : null }),
         });
         begun = session;

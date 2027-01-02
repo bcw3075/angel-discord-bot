@@ -1,6 +1,7 @@
 /* Angel's place in the voice channel: joining (with Discord's required end-to-end encryption, handled by
    @discordjs/voice and @snazzah/davey), listening to each speaker separately, and speaking.
-   Emits "speech" { userId, packets, startedAt, final } for each piece of speech, "talking" { userId, speaking, at }
+   Emits "speech" { userId, packets, startedAt, final } for each piece of speech, "lull" (the piece so far, when lullMs
+   is set and its speaker has paused that long), "talking" { userId, speaking, at }
    when a person starts or stops talking (Discord's speaking signal, for the floor), "rejoined" when she left and
    rejoined the channel because she had gone deaf, and "lost" when the connection can't be recovered. The @discordjs/voice functions come in as `lib`, so tests can stand in for Discord. */
 import { EventEmitter } from "node:events";
@@ -9,10 +10,10 @@ import * as discordVoice from "@discordjs/voice";
 import { gather } from "./capture.mjs";
 
 export class VoiceLink extends EventEmitter {
-  constructor({ channel, silenceMs = 900, maxUtteranceSeconds = 30, echoGuardMs = 2500, shouldListen = () => true, isPerson = () => true, log, lib = discordVoice, now = Date.now, reconnectMs = 30000,
+  constructor({ channel, silenceMs = 900, lullMs = 0, maxUtteranceSeconds = 30, echoGuardMs = 2500, shouldListen = () => true, isPerson = () => true, log, lib = discordVoice, now = Date.now, reconnectMs = 30000,
     deafWindowMs = 30000, deafTalkMs = 10000, deafHeardShare = 0.15, rejoinCooldownMs = 120000, maxRejoins = 3, tallyMs = 10000, rejoinPauseMs = 1000 }) {
     super();
-    Object.assign(this, { channel, silenceMs, maxUtteranceSeconds, echoGuardMs, shouldListen, isPerson, log, lib, now, reconnectMs,
+    Object.assign(this, { channel, silenceMs, lullMs, maxUtteranceSeconds, echoGuardMs, shouldListen, isPerson, log, lib, now, reconnectMs,
       deafWindowMs, deafTalkMs, deafHeardShare, rejoinCooldownMs, maxRejoins, tallyMs, rejoinPauseMs });
     this.watchdog = null;
     this.closed = false;
@@ -222,6 +223,8 @@ export class VoiceLink extends EventEmitter {
     const g = gather(stream, {
       maxPackets: Math.max(1, Math.round(this.maxUtteranceSeconds * 50)),
       onSegment: seg => this.emit("speech", { userId, ...seg }),
+      lullMs: this.lullMs,
+      onLull: seg => this.emit("lull", { userId, ...seg }),
       onBroken: err => this.tally("broken", `audio from ${userId} broke off: ${err.message}`, "pieces of audio that broke off"),
       onClosed: () => {
         this.listeners.delete(userId);

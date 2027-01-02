@@ -1,6 +1,7 @@
 /* What is said at the table, sent at once to the owner's Foundry bridge, so the Claude chat that follows her game hears
    it in about a second instead of reading the transcript file (0.2.4, the owner's ask of 2027-01-01). On only when
-   data/livefeed.json says so, for the tables it names: { "on": true, "url": "https://...", "tables": ["<folder>"] }.
+   data/livefeed.json says so, for the tables it names: { "on": true, "url": "https://...", "tables": ["<folder>"] };
+   "quick": true there also turns on her quick answers (src/quick.mjs).
    Each request is signed with this PC's own key (secrets/livefeed.pem, made by --init, never printed or sent); the
    bridge holds its public half and keeps the lines in memory only. Lines go one way: nothing the bridge answers can
    make Angel speak, write or stop.
@@ -9,7 +10,7 @@
    with longer waits, and what can't be sent is still in the transcript.
 
    node src/livefeed.mjs --init <bridge address> <table> [<table> ...]   makes the key, prints the public half, leaves it off
-   node src/livefeed.mjs --on | --off | --test */
+   node src/livefeed.mjs --on | --off | --quick-on | --quick-off | --test */
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -34,18 +35,31 @@ export function readFeed(text) {
   if (u.protocol !== "https:" && !["127.0.0.1", "localhost"].includes(u.hostname)) return { why: 'needs an https "url"' };
   const tables = Array.isArray(v.tables) ? v.tables.filter(t => typeof t === "string" && t.trim()).map(t => t.trim().toLowerCase()) : [];
   if (!tables.length) return { why: 'names no "tables"' };
-  return { on: v.on === true, url: u.origin, tables };
+  return { on: v.on === true, url: u.origin, tables, quick: v.quick === true };
 }
 
 export class LiveFeed {
-  constructor({ url, key, table, session, fetchImpl = fetch, log = null, setTimer = setTimeout, clearTimer = clearTimeout, waits = WAITS_MS }) {
-    Object.assign(this, { url, key, table, session, fetch: fetchImpl, log, setTimer, clearTimer, waits });
+  constructor({ url, key, table, session, fetchImpl = fetch, log = null, quick = false, setTimer = setTimeout, clearTimer = clearTimeout, waits = WAITS_MS }) {
+    Object.assign(this, { url, key, table, session, fetch: fetchImpl, log, quick, setTimer, clearTimer, waits });
     this.n = 0; this.waiting = []; this.sending = null; this.timer = null; this.failures = 0; this.ended = false; this.sent = 0; this.dropped = 0; this.batch = MAX_BATCH;
+    this.numbers = new WeakMap(); /* line → its number, for the marks that point back at one */
   }
   /* a transcript line, Angel's own included (marked as hers) */
   push(line) {
     if (this.ended || !line?.text) return;
-    this.waiting.push({ n: ++this.n, at: line.at, who: line.speaker, role: line.kind === "angel" ? "angel" : line.role === "GM" ? "GM" : "player", text: line.text });
+    const m = line.mark, re = m?.re ? this.numbers.get(m.re) : null;
+    this.numbers.set(line, ++this.n);
+    this.waiting.push({ n: this.n, at: line.at, who: line.speaker, role: line.kind === "angel" ? "angel" : line.role === "GM" ? "GM" : "player", text: line.text,
+      ...(m?.quick ? { quick: true } : {}), ...(re ? { re } : {}), ...(m?.handed ? { handed: true } : {}) });
+    this.queued();
+  }
+  /* a line the quick answers took turned out not to be for her: the chat needn't wake for it */
+  settle(line) {
+    const re = this.numbers.get(line); if (this.ended || !re) return;
+    this.waiting.push({ n: ++this.n, at: line.at, who: "Angel", role: "angel", text: "(not for her)", re, skip: true });
+    this.queued();
+  }
+  queued() {
     if (this.waiting.length > MAX_WAITING) { this.waiting.shift(); this.dropped++; }
     if (!this.timer) this.go();
   }
@@ -101,7 +115,7 @@ export function liveFeedFor(table, { session, fetchImpl, log, feedFile = FEED_FI
     if (!f.on || !f.tables.includes(String(table?.name ?? "").toLowerCase())) return null;
     const key = crypto.createPrivateKey(fs.readFileSync(keyFile));
     if (key.asymmetricKeyType !== "ed25519") throw new Error("wrong kind");
-    return new LiveFeed({ url: f.url, key, table: table.name, session: `${session}-${crypto.randomBytes(4).toString("hex")}`, fetchImpl, log });
+    return new LiveFeed({ url: f.url, key, table: table.name, session: `${session}-${crypto.randomBytes(4).toString("hex")}`, fetchImpl, log, quick: f.quick });
   } catch { log?.warn?.("live hearing is off: its key or settings file can't be read"); return null; }
 }
 
@@ -119,7 +133,11 @@ export async function main(args, { feedFile = FEED_FILE, keyFile = FEED_KEY, say
   }
   if (what === "--on" || what === "--off") {
     const f = readFeed(readText(feedFile)); if (f.why) { say(`Not done: data/livefeed.json ${f.why}.`); return 1; }
-    write({ on: what === "--on", url: f.url, tables: f.tables }); say(`Live hearing is ${what.slice(2)} from the next /angel join.`); return 0;
+    write({ on: what === "--on", url: f.url, tables: f.tables, ...(f.quick ? { quick: true } : {}) }); say(`Live hearing is ${what.slice(2)} from the next /angel join.`); return 0;
+  }
+  if (what === "--quick-on" || what === "--quick-off") {
+    const f = readFeed(readText(feedFile)); if (f.why) { say(`Not done: data/livefeed.json ${f.why}.`); return 1; }
+    write({ on: f.on, url: f.url, tables: f.tables, ...(what === "--quick-on" ? { quick: true } : {}) }); say(`Quick answers are ${what.slice(8)} from the next /angel join${f.on ? "" : " (once live hearing is on)"}.`); return 0;
   }
   if (what === "--test") {
     const f = readFeed(readText(feedFile)); if (f.why) { say(`data/livefeed.json ${f.why}.`); return 1; }
@@ -127,6 +145,6 @@ export async function main(args, { feedFile = FEED_FILE, keyFile = FEED_KEY, say
     const t0 = Date.now(), why = await feed.post([{ n: 1, at: Date.now(), who: "Test", role: "player", text: "This is a test line from the bot's PC." }]);
     say(why ? `It didn't go: ${why}.` : `It went, in ${Date.now() - t0} ms.`); return why ? 1 : 0;
   }
-  say("node src/livefeed.mjs --init <bridge address> <table> [<table> ...] | --on | --off | --test"); return 1;
+  say("node src/livefeed.mjs --init <bridge address> <table> [<table> ...] | --on | --off | --quick-on | --quick-off | --test"); return 1;
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) main(process.argv.slice(2)).then(c => { process.exitCode = c; }, e => { console.error(`Not done: ${e.code ?? "error"}`); process.exitCode = 1; });
