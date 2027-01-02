@@ -940,3 +940,55 @@ test("(tb-37) review 21: a channel table picked from the list keeps to its own c
   assert.deepEqual(x.followUps[0].edits, ["two"]);
   assert.equal(a.guildId, "111", "the rest of the interaction shows through");
 });
+
+test("(tb-38) a table's title is shown to people; the folder's name stays the value, the transcript's folder and a way to name it", async () => {
+  const root = tmp();
+  makeTable(root, "main", { server: "111", game: "pf2e", answers: true, title: "  The **Long**  Road " });
+  makeTable(root, "quiet", { server: "111", channels: ["listen-test"], game: "Daggerheart", answers: false });
+  const t = loadTables({ dir: root });
+  assert.deepEqual(t.problems, []);
+  assert.deepEqual(tableChoices(t, guildA, ""), [{ name: "quiet", value: "quiet" }, { name: "The Long Road", value: "main" }]);
+  assert.deepEqual(tableChoices(t, guildA, "road").map(c => c.value), ["main"], "found by its title");
+  assert.deepEqual(tableChoices(t, guildA, "mai").map(c => c.value), ["main"], "and by its folder");
+  assert.equal(pickTable(t, guildA, { id: "c1" }, { name: "the long road" }).table?.name, "main", "the title typed out");
+  assert.equal(pickTable(t, guildA, { id: "c1" }, { name: "main" }).table?.name, "main");
+  assert.deepEqual(pickTable(t, guildA, { id: "c1" }, { name: "nope" }).names.sort(), ["The Long Road", "quiet"]);
+  assert.match(describeTable(t.list.find(x => x.name === "main")), /shown as "The Long Road"/);
+  /* with no by-name table on the server, a plain join goes straight in, into the folder's own transcripts */
+  const w = world(), { bot } = makeBot(root);
+  const j = interaction(w, "join", w.general);
+  await bot.onInteraction(j);
+  assert.ok(!j.replies.some(r => r?.components), "no list");
+  const live = bot.sessions.get("111");
+  assert.equal(live?.table.name, "main");
+  assert.equal(path.basename(path.dirname(live.session.transcript.dir)), "main", "the transcript stays in the folder's name");
+  const other = interaction(w, "leave", w.listen);
+  await bot.onInteraction(other);
+  assert.match(other.replies[0].content, /another table on this server right now \(The Long Road\)/);
+  await bot.end("111", "test");
+  /* with one, the list and the pick show the title */
+  makeTable(root, "guest", { server: "111", game: "pf2e", answers: true, byName: true, title: "Guest Night" });
+  const { bot: b2 } = makeBot(root);
+  const l = interaction(w, "join", w.general);
+  await b2.onInteraction(l);
+  assert.deepEqual(l.replies[0].components[0].toJSON().components[0].options.map(o => [o.label, o.value]), [["The Long Road", "main"], ["quiet", "quiet"], ["Guest Night (picked by name)", "guest"]]);
+  const g = picked(w, w.general, "guest");
+  await b2.onInteraction(g);
+  assert.equal(g.updates[0].content, "Picked **Guest Night**.");
+  await b2.end("111", "test");
+});
+
+test("(tb-39) a title that can't be used is left off with a problem line, and the table still works; a folder's name wins over another's title", () => {
+  const root = tmp();
+  makeTable(root, "a", { server: "111", game: "pf2e", answers: true, title: 7 });
+  makeTable(root, "b", { server: "111", channels: ["x"], game: "pf2e", answers: true, title: " ** " });
+  makeTable(root, "c", { server: "111", channels: ["y"], game: "pf2e", answers: true, title: "A" });
+  const t = loadTables({ dir: root });
+  assert.equal(t.list.length, 3);
+  assert.equal(t.problems.filter(p => /"title" should be the name to show/.test(p)).length, 2);
+  assert.deepEqual(tableChoices(t, guildA, "").map(c => c.value).sort(), ["a", "b", "c"]);
+  assert.equal(pickTable(t, guildA, { id: "c1" }, { name: "A" }).table?.name, "a");
+  makeTable(root, "long", { server: "111", channels: ["z"], game: "pf2e", answers: true, byName: true, title: "y".repeat(300) });
+  const long = tableChoices(loadTables({ dir: root }), guildA, "yyy")[0];
+  assert.ok(long.name.length <= 100, "Discord's limit on a choice's name");
+});
