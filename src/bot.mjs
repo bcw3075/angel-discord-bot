@@ -9,6 +9,7 @@ import { VoiceLink } from "./voice.mjs";
 import { Session, summaryText, LISTEN_ONLY_REPLY } from "./session.mjs";
 import { Transcript, folderName } from "./transcript.mjs";
 import { feedFor } from "./sitefeed.mjs";
+import { liveFeedFor } from "./livefeed.mjs";
 import { typedAnswer, shortQuestion } from "./answer.mjs";
 import { isStopRequest } from "./wake.mjs";
 import { readSpeakers, writeSpeakers, readText, DATA_DIR, LOCAL_FILES } from "./config.mjs";
@@ -81,6 +82,7 @@ export class AngelBot {
     /* each game's live names still being cleared from an earlier session: a new session for that game waits for it, so
        the old clear can't wipe the new names, and shutting down waits a little for them (review 15) */
     this.feedEnds = new Map();
+    this.liveFeedFor = liveFeedFor; /* the tests put their own here */
     Object.assign(this, { cfg, log, services, dataDir, speakersFile, tablesDir, VoiceLinkClass });
     this.warnedTables = new Set();
     this.sessions = new Map(); /* guildId → { session, voiceChannelId, textChannel, emptyTimer } */
@@ -608,7 +610,7 @@ export class AngelBot {
       catch (e) { voice.leave(); return i.editReply(e.message); }
       /* anything failing after the voice join leaves voice and drops the half-made session, instead of sitting in
          the call with no session (thread review, 2026-11-14) */
-      let made = null, begun = null, feed = null;
+      let made = null, begun = null, feed = null, hear = null;
       try {
         await this.knowOwner(channel.guild);
         const startedAt = Date.now();
@@ -671,6 +673,8 @@ export class AngelBot {
         /* names said here sent live to the table's site (0.2.1), when its table.json has a site block and the key is there */
         feed = table.site ? feedFor(table, { fetchImpl: this.fetchImpl, log, readFile: this.readFile }) : null;
         if (feed && this.feedEnds.has(feed.game)) feed.waitFor(this.feedEnds.get(feed.game));
+        /* what is said here, sent at once to the owner's Foundry bridge for the Claude chat that follows the game (0.2.4) */
+        hear = this.liveFeedFor(table, { session: folderName(startedAt), log });
         const session = new Session({
           cfg, voice, post, log, showCosts,
           stt: terms ? (wav, o = {}) => this.services.stt(wav, { ...o, terms }) : this.services.stt,
@@ -684,7 +688,7 @@ export class AngelBot {
           shared: table.shared ?? {},
           quietTest: table.quietTest === true,
           alert,
-          transcript: new Transcript({ dir: cfg.saveTranscript ? path.join(sessionsDir, folderName(startedAt)) : null, startedAt, title: channel.guild.name, onLine: feed ? line => feed.push(line) : null }),
+          transcript: new Transcript({ dir: cfg.saveTranscript ? path.join(sessionsDir, folderName(startedAt)) : null, startedAt, title: channel.guild.name, onLine: feed || hear ? line => { try { feed?.push(line); } finally { hear?.push(line); } } : null }),
         });
         begun = session;
         voice.on("lost", why => {
@@ -707,9 +711,10 @@ export class AngelBot {
           this.end(i.guildId, why === "deaf" ? "kept going deaf" : "voice connection lost").catch(e => this.log.error(`ending the session failed: ${e.message}`));
         });
         voice.on("rejoined", e => { session.rejoined(e).catch(err => log.warn(`after rejoining: ${err.message}`)); });
-        this.sessions.set(i.guildId, { session, table, byName: !!pick.byName, feed, guild: i.guild ?? null, ownerId: owner?.id ?? null, voiceChannelId: channel.id, textChannel, home, thread, emptyTimer: null });
+        this.sessions.set(i.guildId, { session, table, byName: !!pick.byName, feed, hear, guild: i.guild ?? null, ownerId: owner?.id ?? null, voiceChannelId: channel.id, textChannel, home, thread, emptyTimer: null });
         await session.start();
         if (feed) { feed.start(); log.info(`table ${table.name}: names said here are sent live to its site`); }
+        if (hear) log.info(`table ${table.name}: what is said here is sent live to the owner's bridge`);
         const keptOn = table.keptBy ? `on ${table.keptBy}'s computer` : "on the GM's computer";
         /* where she only listens she says so once, in writing, and never speaks (d-10) */
         const notice = table.answers
@@ -737,7 +742,7 @@ export class AngelBot {
         /* its timer and decoders go with it (it leaves the voice channel itself) */
         try { begun?.end(); } catch { /* half made */ }
         /* never started: nothing to send or clear */
-        feed?.drop();
+        feed?.drop(); hear?.drop();
         voice.leave();
         this.sessions.delete(i.guildId);
         const t = made?.();
@@ -766,6 +771,8 @@ export class AngelBot {
         .finally(() => { if (this.feedEnds.get(game) === ending) this.feedEnds.delete(game); });
       this.feedEnds.set(game, ending);
     }
+    /* the live hearing's last lines; not waited for either, except at a shutdown */
+    if (live.hear) { const ending = live.hear.end().catch(() => {}).finally(() => this.feedEnds.delete(live.hear)); this.feedEnds.set(live.hear, ending); }
     this.addSpend(s.dollars);
     this.bookLive();
     /* a check, an answer or a transcription still running when it ended can add a few cents afterwards: book those

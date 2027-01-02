@@ -876,3 +876,12 @@ test("(dc-20) when speakers.json names a GM, a server admin not in it can't star
   assert.ok(bot.sessions.has("g1"));
   clearInterval(bot.bookTimer);
 });
+
+test("lf-8: a session's lines go to the live hearing feed, its end is told, and a feed that fails never stops a line or the join", async () => {
+  const w = world(), { bot } = makeBot(), got = []; let ended = 0;
+  bot.liveFeedFor = (table, { session }) => { assert.match(session, /^\d{4}-\d\d-\d\d_\d{4}$/); return { push: l => { got.push(l.text); throw new Error("broken"); }, end: async () => { ended++; throw new Error("broken"); }, drop() {} }; };
+  await bot.onInteraction(interaction(w, "join"));
+  const live = bot.sessions.get("g1"); live.session.transcript.add({ speaker: "Dana", role: "GM", text: "hello" });
+  assert.deepEqual(got, ["hello"]); assert.equal(live.session.transcript.lines.at(-1).text, "hello");
+  await bot.end("g1", "test"); await sleep(5); assert.equal(ended, 1); assert.equal(bot.feedEnds.size, 0);
+});
