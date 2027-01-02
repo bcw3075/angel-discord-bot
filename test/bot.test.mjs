@@ -288,6 +288,12 @@ test("two /angel join at once make one session", async () => {
   assert.match(b.replies[0].content, /already on my way in/);
 });
 
+test("up-18: with an update just written and the restart a moment away, no session starts", async () => {
+  const w = world(), { bot } = makeBot(); bot.updating = true;
+  const i = interaction(w, "join"); await bot.onInteraction(i);
+  assert.match(i.replies[0].content, /putting in an update/); assert.equal(bot.joining.size + bot.sessions.size, 0);
+});
+
 test("a broken speakers.json is never written over by /angel iam", async () => {
   const w = world(), { bot } = makeBot();
   fs.writeFileSync(bot.speakersFile, '{ "gm": { "name": "Dana", "role": "GM" }, typo');

@@ -1,57 +1,62 @@
-/* Angel's entry point (`npm start`): reads config.json, builds the services and starts the Discord bot. */
-import { loadConfig, missingSettings, ensureDataDir } from "./config.mjs";
-import { initLog, log } from "./log.mjs";
-import { buildServices } from "./services.mjs";
-import { AngelBot } from "./bot.mjs";
-import { loadTables, moveOldFiles } from "./tables.mjs";
+/* Angel's launcher (`npm start`, `Start Angel.cmd`): puts a bad update back, then starts src/app.mjs. No update ever replaces this file (src/selfupdate.mjs),
+   so it still works when an update brought code that won't start. After an update, until the new code is logged in to Discord (`confirmed` in
+   updates/last.json), each start is counted; the fourth puts the old files back. New packages are installed here, before anything has loaded the old ones
+   (Windows won't replace a file in use). Plain Node only: nothing of the program is imported but the program itself. */
+import fs from "node:fs";
+import path from "node:path";
+import { execSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
 
-async function main() {
-  let cfg;
-  try { cfg = loadConfig(); }
-  catch (e) {
-    console.error(e.message);
-    process.exit(2); /* needs fixing by hand: Start Angel.cmd stops instead of restarting */
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), ".."), DIR = path.join(ROOT, "updates"), LAST = path.join(DIR, "last.json");
+const NPM = process.env.ANGEL_TEST_NPM || "npm install --omit=dev --ignore-scripts --no-audit --no-fund"; /* the tests put their own here */
+const START_MS = Number(process.env.ANGEL_TEST_START_MS) || 180000;
+const two = n => String(n).padStart(2, "0");
+const say = text => {
+  const d = new Date(), line = `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())} ${two(d.getHours())}:${two(d.getMinutes())}:${two(d.getSeconds())} INFO update: ${text}`;
+  console.log(line); try { fs.appendFileSync(path.join(ROOT, "data", "angel.log"), line + "\n"); } catch { /* the window has it */ }
+};
+const read = file => { try { return JSON.parse(fs.readFileSync(file, "utf8")); } catch { return null; } };
+const write = (file, v) => { fs.writeFileSync(file + ".tmp", JSON.stringify(v, null, 1)); fs.renameSync(file + ".tmp", file); };
+const npm = () => { try { execSync(NPM, { cwd: ROOT, stdio: "inherit", timeout: 600000 }); return true; } catch { return false; } };
+
+function putBack(rec, why) {
+  say(`${why}: putting ${rec.from} back`);
+  rec.failed = why; const left = [];
+  for (const n of [...(rec.changed ?? []), ...(rec.removed ?? [])]) {
+    if (rec.created?.includes(n)) continue;
+    try { fs.mkdirSync(path.dirname(path.join(ROOT, n)), { recursive: true }); fs.copyFileSync(path.join(rec.backup, n), path.join(ROOT, n)); } catch { left.push(n); }
   }
-  ensureDataDir();
-  initLog(cfg);
-  for (const problem of cfg.problems ?? []) log.warn(`config.json: ${problem}`);
-  const missing = missingSettings(cfg);
-  if (missing.length) {
-    log.error(`Angel can't start yet: missing ${missing.join(", ")}. Run: npm run setup`);
-    process.exit(2); /* 2 = needs setup: Start Angel.cmd stops instead of restarting */
-  }
-  /* the files beside the code before 0.2.0 move into their table's folder, once (the owner does nothing) */
-  try { moveOldFiles({ tables: loadTables({ guildId: cfg.guildId }), guildId: cfg.guildId, log }); }
-  catch (e) { log.warn(`couldn't move the old table files: ${e.message}`); }
-  const services = buildServices(cfg);
-  const bot = new AngelBot({ cfg, log, services });
-  let stopping = false;
-  /* 3 = stopped on purpose: Start Angel.cmd ends instead of restarting her */
-  const shutdown = async sig => {
-    /* the day's spending first: closing the window gives only a few seconds before Windows ends the process */
-    try { bot.bookLive(); } catch { /* still stopping */ }
-    if (stopping) { services.aon.flush(); process.exit(3); } /* a second Ctrl+C quits at once */
-    stopping = true;
-    log.info(`${sig}: ending sessions and logging out (Ctrl+C again to quit at once)`);
-    const limit = new Promise(r => setTimeout(r, 4000).unref());
-    try { await Promise.race([bot.stop(), limit]); } finally { services.aon.flush(); process.exit(3); }
-  };
-  /* Ctrl+C, closing the window (SIGHUP on Windows, about 10 s before the process is killed) and Ctrl+Break */
-  for (const sig of ["SIGINT", "SIGTERM", "SIGHUP", "SIGBREAK"]) process.on(sig, () => shutdown(sig));
-  process.on("unhandledRejection", e => log.error("unhandled:", e));
-  process.on("uncaughtException", e => {
-    log.error("crashed:", e);
-    /* keep the day's spending before the restart */
-    try { bot.bookLive(); services.aon.flush(); } catch { /* exiting anyway */ }
-    process.exit(1);
-  });
-  try { await bot.start(); }
-  catch (e) {
-    const tokenProblem = /token/i.test(e.message);
-    log.error(tokenProblem ? `Discord refused the bot token (${e.message}). Run npm run setup and paste it again.` : `Couldn't start: ${e.message}`);
-    process.exit(tokenProblem ? 2 : 1);
-  }
-  log.info("Angel is running. Leave this window open; Ctrl+C stops her.");
+  for (const n of rec.created ?? []) try { fs.rmSync(path.join(ROOT, n), { force: true }); } catch { if (fs.existsSync(path.join(ROOT, n))) left.push(n); }
+  /* the switches the same ask turned go back with the files */
+  if (typeof rec.feedWas === "string") try { fs.writeFileSync(path.join(ROOT, "data", "livefeed.json"), rec.feedWas); } catch { left.push("data/livefeed.json"); }
+  if (rec.npm && !left.length && !npm()) left.push("the old packages (npm install failed)");
+  rec.left = left;
+  /* something couldn't be put back (a file held by another program): the next start tries again */
+  if (!left.length) rec.rolledBack = new Date().toISOString();
+  const text = left.length ? `${why}. Not everything could be put back: ${left.slice(0, 5).join(", ")}` : `${why}, so ${rec.from} is back and nothing of the update is left`;
+  say(text);
+  try { write(path.join(DIR, "answer.json"), { id: rec.id, state: left.length ? "failed" : "rolled back", text, at: new Date().toISOString(), from: rec.from, to: rec.to, sha256: rec.sha256 }); } catch { /* the log has it */ }
 }
 
-main();
+let rec = read(LAST);
+if (rec && !rec.confirmed && !rec.rolledBack) {
+  rec.starts = (rec.starts ?? 0) + 1;
+  try { write(LAST, rec); } catch (e) { say(`couldn't count this start (${e.code ?? "error"})`); }
+  if (rec.failed) putBack(rec, rec.failed);
+  else if (rec.writing) putBack(rec, `the update to ${rec.to} was cut off while its files were written`);
+  else if (rec.starts > 3) putBack(rec, `the update to ${rec.to} didn't get Angel running in three starts`);
+  else {
+    say(`start ${rec.starts} of the update to ${rec.to}`);
+    if (rec.npm && !rec.npmDone) { if (npm()) rec.npmDone = true; else putBack(rec, `the packages of the update to ${rec.to} couldn't be installed`); }
+  }
+  try { write(LAST, rec); } catch (e) { say(`couldn't write the update's record (${e.code ?? "error"})`); }
+  if (!rec.rolledBack) {
+    const waiting = () => { const now = read(LAST); return !!now && !now.confirmed && !now.rolledBack; };
+    /* "needs setup" ends Start Angel.cmd's loop, and with it the way back: not while an update is on trial */
+    process.on("exit", code => { if (code === 2 && waiting()) process.exitCode = 1; });
+    /* running but never logged in counts as a start that failed */
+    setTimeout(() => { if (waiting()) { say("not logged in after three minutes: starting again"); process.exit(1); } }, START_MS).unref();
+  }
+}
+
+await import("./app.mjs");
